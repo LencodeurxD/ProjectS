@@ -12,7 +12,7 @@ Dépôt de référence et socle **Étape 1** conçu pour faire tourner une IA co
 
 ## Architecture en Dossiers (1 Module = 1 Service Autonome)
 
-### Étape 1 — Socle Nerveux, Gouverneur & Audio Full-Duplex (Implémenté)
+### Étape 1 — Socle Nerveux, Gouverneur & Audio (socle présent)
 | Dossier | Rôle | Cible Matérielle |
 | :--- | :--- | :--- |
 | `modules/00_shared_contracts` | Contrats MsgPack, topics ZeroMQ, client bus réutilisable | Tous |
@@ -26,10 +26,14 @@ Dépôt de référence et socle **Étape 1** conçu pour faire tourner une IA co
 | `modules/08_fast_voice_duplex` | Horloge 50 Hz, arbitrage de tour de parole, voix streaming | GPU (< 2,0 Go) |
 | `modules/09_dev_cockpit` | Cockpit terminal temps réel (Textual) pour observer tout le bus | CPU |
 
-### Étapes 2 à 5 — Cerveau Lent, Homéostasie, Vision, Avatar & Mémoire (Stubs prêts)
-- `modules/10_slow_cognition` : Système Lent `llama.cpp` CUDA (3B–4B Q4_K_M)
-- `modules/11_homeostasis_engine` : Inférence active, humeur lente vs émotion rapide
-- `modules/12_theory_of_mind` : Double Registre (Vérité Interne / Registre Projeté) & Idle Loop
+### Étape 2 — Double Fréquence & Psychologie (en cours)
+- `modules/10_slow_cognition` : moteur d'intentions avec faux cerveau, lancé par le superviseur
+- `modules/11_homeostasis_engine` : humeur lente et émotion rapide, persistées en SQLite
+- `modules/12_theory_of_mind` : Double Registre, persisté en SQLite
+- `speech_transcriber` découpe les trames vocales nettoyées, transcrit localement en français et publie `audio.transcript`, relayé vers `brain.stimulus` par le module 08. Le modèle et l'extra Python `asr` doivent être installés séparément.
+- `speech_synthesizer` consomme `brain.intent`, respecte le seuil de parole et publie des trames Kokoro sur `audio.ai.out`. Le modèle et l'extra Python `tts` doivent être installés séparément.
+
+### Étapes 3 à 5 — Vision, Avatar & Mémoire (stubs prêts)
 - `modules/13_foveal_vision` : Capture DXGI `bettercam` + rétine différentielle + fovéa
 - `modules/14_avatar_3d_godot` : Avatar VRM + chambre low-poly forcée sur Intel UHD 770
 - `modules/15_episodic_memory` : Traces multimodales NVMe + résonance causale
@@ -37,28 +41,25 @@ Dépôt de référence et socle **Étape 1** conçu pour faire tourner une IA co
 
 ---
 
-## Démarrage Rapide sur ton PC
+## Publier le projet sur GitHub
 
-### 1. Mettre ce dossier sur GitHub (Recommandé via Git CLI pour garder `.github/` et `.gitignore`)
-```powershell
-cd C:\Dev\vivant-core
-git init -b main
-git add .
-git commit -m "chore: initial vivant-core modular blueprint (step 1)"
-gh repo create vivant-core --private --source=. --remote=origin --push
-```
+Double-clique sur `Publier_GitHub.bat`. Le bouton synchronise cette copie dans `ProjectS/vivant-core/`, crée un commit et pousse la branche `main`. Au premier lancement, il peut demander l'identité Git si elle n'est pas configurée; l'authentification GitHub passe par Git Credential Manager.
 
-### 2. Installer l'environnement Windows 11
+Le bouton ignore les fichiers exclus par `.gitignore` et refuse les fichiers individuels de plus de 50 Mo. `.venv`, les poids de modèles, les bases de données locales, les empreintes vocales, les épisodes et les fichiers `.env` restent sur le PC. `models_weights/manifest.json`, `pyproject.toml` et les README indiquent aux autres comment récupérer ou recréer ces éléments sans les stocker sur GitHub. GitHub CLI n'est pas nécessaire; Git doit être installé et authentifié.
+
+## Démarrage rapide sur ton PC
+
+### 1. Installer l'environnement Windows 11
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/setup_windows.ps1
 ```
 
-### 3. Tester les contrats et le gouverneur
+### 2. Tester les contrats et le gouverneur
 ```powershell
 .venv\Scripts\python.exe -m pytest
 ```
 
-### 4. Lancer la pile Étape 1
+### 3. Lancer la pile Étape 1
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/run_step1.ps1
 ```

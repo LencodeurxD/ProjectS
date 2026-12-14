@@ -24,6 +24,17 @@
       "module": "07_audio_prosody",
       "target": "CPU (~90 Mo)",
       "purpose": "Valence, Arousal et tension vocale"
+    },
+    {
+      "name": "kokoro-v1.0.onnx + voices-v1.0.bin",
+      "module": "08_fast_voice_duplex",
+      "target": "CPU (Kokoro-82M, voix française ff_siwis)",
+      "purpose": "Synthèse vocale locale en français vers audio.ai.out",
+      "source": "thewh1teagle/kokoro-onnx model-files-v1.1",
+      "paths": [
+        "models_weights/kokoro-v1.0.onnx",
+        "models_weights/voices-v1.0.bin"
+      ]
     }
   ],
   "step1_gpu_rtx3050": [
@@ -31,13 +42,9 @@
       "name": "faster-whisper-small-int8",
       "module": "08_fast_voice_duplex",
       "target": "RTX 3050 (~0.6 Go VRAM)",
-      "purpose": "ASR streaming français faible latence"
-    },
-    {
-      "name": "fish-speech-1.5-or-kokoro-fr",
-      "module": "08_fast_voice_duplex",
-      "target": "RTX 3050 (~1.1 Go VRAM)",
-      "purpose": "Synthèse vocale streaming expressive"
+      "purpose": "ASR français local, découpe par silence et publication sur audio.transcript",
+      "source": "Systran/faster-whisper-small",
+      "path": "models_weights/faster-whisper-small-int8"
     }
   ]
 }

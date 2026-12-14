@@ -37,18 +37,21 @@ class BusNode:
 
         self._seq = 0
         self._running = True
+        self._pub_lock = threading.Lock()
         self._proc = psutil.Process(os.getpid())
         self._hb_thread: threading.Thread | None = None
 
     def publish(self, topic: str, data: dict) -> None:
-        self._seq += 1
-        env = MsgEnvelope(topic=topic, source=self.module_name, seq_id=self._seq, data=data)
-        self.pub.send_multipart([topic.encode("utf-8"), env.pack()])
+        with self._pub_lock:
+            self._seq += 1
+            env = MsgEnvelope(topic=topic, source=self.module_name, seq_id=self._seq, data=data)
+            self.pub.send_multipart([topic.encode("utf-8"), env.pack()])
 
     def poll_one(self, timeout_ms: int = 20) -> MsgEnvelope | None:
         if self.sub.poll(timeout_ms, zmq.POLLIN):
-            _, payload = self.sub.recv_multipart()
-            return MsgEnvelope.unpack(payload)
+            parts = self.sub.recv_multipart()
+            if len(parts) >= 2:
+                return MsgEnvelope.unpack(parts[-1])
         return None
 
     def start_heartbeat(self, state_fn: Callable[[], str] | None = None) -> None:

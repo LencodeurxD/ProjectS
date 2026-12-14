@@ -22,7 +22,10 @@ def main() -> None:
     mgr.start(bus_spec["name"], bus_spec["cmd"], bus_spec["pythonpath"])
     time.sleep(0.6)
 
-    node = BusNode("supervisor_daemon", subscriptions=[Topic.GOV_TIER_CHANGE, Topic.SYS_HEARTBEAT])
+    node = BusNode(
+        "supervisor_daemon",
+        subscriptions=[Topic.GOV_TIER_CHANGE, Topic.SYS_HEARTBEAT, Topic.SYS_SHUTDOWN],
+    )
     node.start_heartbeat(lambda: f"TIER_{current_tier.value}")
 
     for spec in specs[1:]:
@@ -31,6 +34,9 @@ def main() -> None:
     try:
         while True:
             msg = node.poll_one(timeout_ms=100)
+            if msg and msg.topic == Topic.SYS_SHUTDOWN:
+                print("[supervisor] Arrêt demandé", flush=True)
+                break
             if msg and msg.topic == Topic.GOV_TIER_CHANGE:
                 new_tier = HardwareTier(msg.data["tier"])
                 if new_tier != current_tier:

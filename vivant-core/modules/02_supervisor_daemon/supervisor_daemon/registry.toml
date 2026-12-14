@@ -39,3 +39,33 @@ name = "fast_voice_duplex"
 cmd = ["-m", "fast_voice_duplex.main"]
 pythonpath = "modules/08_fast_voice_duplex"
 min_tier_to_run = 2
+
+[[modules]]
+name = "speech_transcriber"
+cmd = ["-m", "fast_voice_duplex.transcriber"]
+pythonpath = "modules/08_fast_voice_duplex"
+min_tier_to_run = 2
+
+[[modules]]
+name = "speech_synthesizer"
+cmd = ["-m", "fast_voice_duplex.speech_synthesizer"]
+pythonpath = "modules/08_fast_voice_duplex"
+min_tier_to_run = 2
+
+[[modules]]
+name = "slow_cognition"
+cmd = ["-m", "slow_cognition.main"]
+pythonpath = "modules/10_slow_cognition"
+min_tier_to_run = 2
+
+[[modules]]
+name = "homeostasis_engine"
+cmd = ["-m", "homeostasis_engine.main"]
+pythonpath = "modules/11_homeostasis_engine"
+min_tier_to_run = 2
+
+[[modules]]
+name = "theory_of_mind"
+cmd = ["-m", "theory_of_mind.main"]
+pythonpath = "modules/12_theory_of_mind"
+min_tier_to_run = 2

@@ -2,7 +2,7 @@
 name = "vivant-core"
 version = "0.1.0"
 description = "Architecture modulaire locale pour IA conversationnelle vivante (Windows 11)"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11"
 dependencies = [
   "pyzmq>=26.0.0",
   "msgpack>=1.1.0",
@@ -20,11 +20,23 @@ dev = [
   "pytest>=8.3.0",
   "ruff>=0.7.0",
 ]
+asr = [
+  "faster-whisper>=1.2.1,<2",
+]
+tts = [
+  "kokoro-onnx>=0.6.1,<0.7",
+]
+
+[tool.setuptools]
+py-modules = []
 
 [tool.pytest.ini_options]
 testpaths = [
   "modules/00_shared_contracts/tests",
   "modules/03_hardware_governor/tests",
+  "modules/10_slow_cognition/tests",
+  "modules/11_homeostasis_engine/tests",
+  "modules/12_theory_of_mind/tests",
   "tests",
 ]
 

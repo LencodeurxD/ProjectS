@@ -9,7 +9,13 @@ def main() -> None:
     cfg = load_toml("config/audio_config.toml")["duplex"]
     node = BusNode(
         "fast_voice_duplex",
-        subscriptions=[Topic.AUDIO_USER_CLEAN, Topic.AUDIO_PROSODY_IN, Topic.CLOCK_STATE],
+        subscriptions=[
+            Topic.AUDIO_USER_CLEAN,
+            Topic.AUDIO_PROSODY_IN,
+            Topic.AUDIO_TRANSCRIPT,
+            Topic.CLOCK_STATE,
+            Topic.VOICE_TURN_STATE,
+        ],
     )
     state = TurnDecision.LISTENING
     node.start_heartbeat(lambda: state.value)
@@ -24,16 +30,31 @@ def main() -> None:
             if msg:
                 if msg.topic == Topic.AUDIO_PROSODY_IN:
                     ai_arousal = 0.7 * ai_arousal + 0.3 * float(msg.data["arousal"])
+                elif msg.topic == Topic.AUDIO_TRANSCRIPT:
+                    text = str(msg.data.get("text", "")).strip()
+                    if text:
+                        node.publish(
+                            Topic.BRAIN_STIMULUS,
+                            {
+                                "user_text": text,
+                                "stimulus_type": msg.data.get("stimulus_type", "USER_UTTERANCE"),
+                                "intensity": msg.data.get("intensity", 0.7),
+                                "confidence": msg.data.get("confidence", 1.0),
+                            },
+                        )
                 elif msg.topic == Topic.AUDIO_USER_CLEAN:
                     last_user_ts = now
                     if state == TurnDecision.SPEAKING:
                         decision = decide_on_interruption(ai_arousal, cfg["min_interrupt_arousal"])
                         state = decision
-                        if decision == TurnDecision.YIELD:
-                            node.publish(Topic.AUDIO_AI_OUT, {"cancel_pending": True})
                         node.publish(Topic.VOICE_TURN_STATE, {"state": state.value, "arousal": round(ai_arousal, 2)})
+                elif msg.topic == Topic.VOICE_TURN_STATE:
+                    try:
+                        state = TurnDecision(msg.data["state"])
+                    except (KeyError, ValueError):
+                        pass
 
-            if state != TurnDecision.LISTENING and (now - last_user_ts) > 1.2:
+            if state == TurnDecision.YIELD and (now - last_user_ts) > 1.2:
                 state = TurnDecision.LISTENING
                 node.publish(Topic.VOICE_TURN_STATE, {"state": state.value, "arousal": round(ai_arousal, 2)})
     except KeyboardInterrupt:

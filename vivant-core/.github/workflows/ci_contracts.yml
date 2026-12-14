@@ -1,0 +1,25 @@
+name: Contracts & State Machine CI
+
+on:
+  push:
+    branches: [ main, dev ]
+  pull_request:
+    branches: [ main, dev ]
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install core test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pydantic msgpack pyzmq pytest ruff psutil
+          pip install -e modules/00_shared_contracts
+      - name: Lint with ruff
+        run: ruff check modules/00_shared_contracts modules/01_nervous_bus modules/03_hardware_governor
+      - name: Run contract and governor tests
+        run: pytest modules/00_shared_contracts/tests modules/03_hardware_governor/tests

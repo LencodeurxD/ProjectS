@@ -1,0 +1,37 @@
+# Environnements Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.github-publish/
+.env
+.env.*
+!.env.example
+
+# Poids de modeles lourds (geres par models_weights/manifest.json)
+models_weights/*
+!models_weights/.gitkeep
+!models_weights/manifest.json
+models_weights/*.onnx
+models_weights/*.gguf
+models_weights/*.bin
+models_weights/*.pt
+models_weights/*.safetensors
+
+# Donnees locales privees, bases SQLite et empreintes vocales
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.npy
+data/episodes/
+data/logs/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

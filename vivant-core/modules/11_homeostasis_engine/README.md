@@ -1,5 +1,5 @@
-# Module 11_homeostasis_engine (Stub Étape suivante)
-
-Moteur d'homéostasie (Inférence Active) : humeur lente vs émotion rapide, fierté, attachement, saturation.
-
-Ce dossier est prêt à être branché sur `01_nervous_bus` via `shared_contracts.BusNode`.
+# Module 11 — `homeostasis_engine`
+Moteur d'homéostasie artificielle (Inférence Active) calibré sur le profil émotionnel de la Section 9 :
+- Séparation nette entre **émotion rapide** (secondes) et **humeur lente** (heures, persistance SQLite)
+- Gestion de la fierté/pudeur blessée, du manque d'attachement, de la saturation sociale et de la température associative
+- Choix d'une **posture stratégique** et du **seuil adaptatif de parole** (15-20% en débat passionné vs 80-90% sur sujet grave)
