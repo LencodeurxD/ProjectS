@@ -1,0 +1,33 @@
+[project]
+name = "vivant-core"
+version = "0.1.0"
+description = "Architecture modulaire locale pour IA conversationnelle vivante (Windows 11)"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "pyzmq>=26.0.0",
+  "msgpack>=1.1.0",
+  "pydantic>=2.9.0",
+  "numpy>=1.26.4",
+  "psutil>=6.0.0",
+  "nvidia-ml-py>=12.560.30",
+  "sounddevice>=0.5.0",
+  "onnxruntime>=1.19.0",
+  "textual>=0.85.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "ruff>=0.7.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+  "modules/00_shared_contracts/tests",
+  "modules/03_hardware_governor/tests",
+  "tests",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

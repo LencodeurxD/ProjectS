@@ -1,0 +1,41 @@
+[[modules]]
+name = "nervous_bus"
+cmd = ["-m", "nervous_bus.cli"]
+pythonpath = "modules/01_nervous_bus"
+min_tier_to_run = 3  # Toujours actif
+
+[[modules]]
+name = "hardware_governor"
+cmd = ["-m", "hardware_governor.main"]
+pythonpath = "modules/03_hardware_governor"
+min_tier_to_run = 3  # Toujours actif
+
+[[modules]]
+name = "subjective_clock"
+cmd = ["-m", "subjective_clock.main"]
+pythonpath = "modules/04_subjective_clock"
+min_tier_to_run = 3  # Toujours actif
+
+[[modules]]
+name = "audio_io_wasapi"
+cmd = ["-m", "audio_io_wasapi.main"]
+pythonpath = "modules/05_audio_io_wasapi"
+min_tier_to_run = 2  # Coupé en Palier 3 (sommeil profond)
+
+[[modules]]
+name = "audio_aec_tse"
+cmd = ["-m", "audio_aec_tse.main"]
+pythonpath = "modules/06_audio_aec_tse"
+min_tier_to_run = 2
+
+[[modules]]
+name = "audio_prosody"
+cmd = ["-m", "audio_prosody.main"]
+pythonpath = "modules/07_audio_prosody"
+min_tier_to_run = 2
+
+[[modules]]
+name = "fast_voice_duplex"
+cmd = ["-m", "fast_voice_duplex.main"]
+pythonpath = "modules/08_fast_voice_duplex"
+min_tier_to_run = 2

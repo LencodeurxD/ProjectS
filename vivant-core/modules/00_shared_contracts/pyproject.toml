@@ -1,0 +1,8 @@
+[project]
+name = "shared_contracts"
+version = "0.1.0"
+dependencies = ["pyzmq>=26.0.0", "msgpack>=1.1.0", "pydantic>=2.9.0"]
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"

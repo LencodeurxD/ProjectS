@@ -1,0 +1,15 @@
+[rtx_3050]
+total_vram_mb = 8192
+tier2_vram_free_mb = 2500
+tier3_vram_free_mb = 1500
+wakeup_vram_free_mb = 4500
+wakeup_stable_seconds = 15.0
+external_gpu_app_trigger_mb = 1500
+
+[system_ram]
+tier2_ram_avail_mb = 2200
+tier3_ram_avail_mb = 1200
+
+[polling]
+interval_seconds = 1.0
+heartbeat_timeout_seconds = 5.0

@@ -1,0 +1,43 @@
+{
+  "notes": "Télécharger ces modèles localement dans models_weights/ (exclus de Git).",
+  "step1_cpu_onnx": [
+    {
+      "name": "silero_vad.onnx",
+      "module": "06_audio_aec_tse",
+      "target": "CPU (~2 Mo)",
+      "purpose": "Détection activité vocale < 1 ms"
+    },
+    {
+      "name": "dtln_aec_128.onnx",
+      "module": "06_audio_aec_tse",
+      "target": "CPU (~8 Mo)",
+      "purpose": "Annulation d'écho acoustique neuronale"
+    },
+    {
+      "name": "ecapa_tdnn_voxceleb.onnx",
+      "module": "06_audio_aec_tse",
+      "target": "CPU (~25 Mo)",
+      "purpose": "Empreinte vocale invariante utilisateur"
+    },
+    {
+      "name": "emotion2vec_plus_seed.onnx",
+      "module": "07_audio_prosody",
+      "target": "CPU (~90 Mo)",
+      "purpose": "Valence, Arousal et tension vocale"
+    }
+  ],
+  "step1_gpu_rtx3050": [
+    {
+      "name": "faster-whisper-small-int8",
+      "module": "08_fast_voice_duplex",
+      "target": "RTX 3050 (~0.6 Go VRAM)",
+      "purpose": "ASR streaming français faible latence"
+    },
+    {
+      "name": "fish-speech-1.5-or-kokoro-fr",
+      "module": "08_fast_voice_duplex",
+      "target": "RTX 3050 (~1.1 Go VRAM)",
+      "purpose": "Synthèse vocale streaming expressive"
+    }
+  ]
+}

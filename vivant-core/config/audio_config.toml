@@ -1,0 +1,15 @@
+[stream]
+sample_rate = 16000
+channels = 1
+frame_ms = 20
+samples_per_frame = 320
+dtype = "int16"
+
+[aec_tse]
+speaker_similarity_threshold = 0.45
+vad_threshold = 0.50
+voiceprint_path = "data/user_voiceprint.npy"
+
+[duplex]
+min_interrupt_arousal = 0.72
+breath_reserve_max = 100.0
