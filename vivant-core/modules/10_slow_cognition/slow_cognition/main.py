@@ -16,7 +16,20 @@ def build_backend():
     if name == "fake":
         print("[slow_cognition] ATTENTION : faux cerveau (aucune IA réelle).", flush=True)
         return FakeBackend()
-    raise NotImplementedError("Le vrai cerveau (llama.cpp) arrive à la phase 2.")
+    if name in ("llama", "llama_cpp"):
+        from .llama_backend import LlamaCppBackend
+
+        backend = LlamaCppBackend.from_env()
+        if backend.ping():
+            print(f"[slow_cognition] Vrai cerveau : llama-server sur {backend.base_url}", flush=True)
+        else:
+            print(
+                f"[slow_cognition] ATTENTION : llama-server ne répond pas sur {backend.base_url}. "
+                "L'IA dira « Peux-tu répéter ? » tant que le serveur n'est pas lancé.",
+                flush=True,
+            )
+        return backend
+    raise ValueError(f"VIVANT_SLOW_BACKEND inconnu : {name!r} (attendu : fake ou llama)")
 
 
 def main() -> None:

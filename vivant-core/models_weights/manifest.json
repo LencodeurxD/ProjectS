@@ -46,5 +46,14 @@
       "source": "Systran/faster-whisper-small",
       "path": "models_weights/faster-whisper-small-int8"
     }
+  ],
+  "step2_gpu_rtx3050": [
+    {
+      "name": "slow_brain.gguf (modèle instruct 3B–4B, Q4_K_M)",
+      "module": "10_slow_cognition",
+      "target": "RTX 3050 (~2 à 3 Go VRAM via llama-server)",
+      "purpose": "Système Lent : réponses courtes en français, publiées sur brain.intent",
+      "path": "models_weights/slow_brain.gguf"
+    }
   ]
 }

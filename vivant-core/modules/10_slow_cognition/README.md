@@ -3,12 +3,12 @@
 Le Système Lent réfléchit en arrière-plan (2 à 5 fois par seconde au maximum) et envoie
 des **intentions** au Système Rapide (la voix) sur le canal `brain.intent`.
 
-## État : Phase 1 terminée (la tuyauterie), Phase 2 à venir (le vrai cerveau)
+## État : Phase 1 terminée (la tuyauterie), Phase 2 codée (à valider avec un vrai serveur)
 
 | Phase | Contenu | État |
 | :--- | :--- | :--- |
 | 1 | Quand penser, combien de temps penser, publier les intentions, respecter les paliers du PC. **Faux cerveau** pour tester. | Implémenté |
-| 2 | Brancher un vrai modèle (`llama.cpp` CUDA, 3B–4B Q4_K_M) à la place du faux. | À faire |
+| 2 | Brancher un vrai modèle (`llama.cpp` CUDA, 3B–4B Q4_K_M) à la place du faux. | Codé, testé avec un faux serveur ; pas encore essayé avec un vrai `llama-server` |
 
 ## Ce que fait le module
 
@@ -36,7 +36,36 @@ des **intentions** au Système Rapide (la voix) sur le canal `brain.intent`.
 .venv\Scripts\python.exe -m pytest modules/10_slow_cognition/tests
 ```
 
-Le module affiche « faux cerveau » au démarrage tant que la Phase 2 n'est pas faite.
+Par défaut, le module affiche « faux cerveau » au démarrage.
+
+## Activer le vrai cerveau (phase 2)
+
+Une seule commande installe tout (llama.cpp CUDA + modèle 4B Q4_K_M, avec vérification et test réel) :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install_slow_brain.ps1
+```
+
+Ensuite, `Lancer_Vivant_Core.bat` démarre `llama-server` tout seul (port 8089), passe le module 10
+sur le vrai cerveau et arrête le serveur à la fermeture. Pour revenir au faux cerveau :
+`set VIVANT_SLOW_BACKEND=fake` avant de lancer.
+
+Options du script : `-Modele qwen3-4b` (défaut, sans mode « réflexion », ~2,5 Go) ou `qwen3.5-4b`
+(plus récent, ~3 Go), `-Contexte`, `-Port`, `-Cuda12`, `-Force`, `-SansTest`.
+Le script mesure la VRAM réellement prise par le cerveau lent et la compare au budget (3,5 Go).
+
+À la main, sans le script : `VIVANT_SLOW_BACKEND=llama`, `VIVANT_LLAMA_URL`
+(défaut `http://127.0.0.1:8080`), `VIVANT_LLAMA_MODEL`, `VIVANT_LLAMA_TIMEOUT` (secondes, défaut 20).
+
+Points à connaître :
+
+- Le module 08 **prononce `summary` tel quel**, une seule fois par réflexion. Le vrai backend
+  écrit donc directement la phrase à dire (1 à 2 phrases, première personne), pas une description.
+- Si `user_text` est vide, le modèle n'est pas appelé et `summary` reste vide (silence).
+- Si le serveur est absent ou répond n'importe quoi, la certitude tombe à 0 : l'IA dit
+  « Peux-tu répéter ? » au lieu d'inventer.
+- Le modèle ne peut « verrouiller » que des faits de `known_facts` (il donne des numéros,
+  le moteur renvoie le texte exact).
 Il est inscrit dans `registry.toml` et démarré par le superviseur aux paliers 1 et 2.
 
 ## Limites connues (à traiter plus tard)

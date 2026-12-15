@@ -59,7 +59,13 @@ powershell -ExecutionPolicy Bypass -File scripts/setup_windows.ps1
 .venv\Scripts\python.exe -m pytest
 ```
 
-### 3. Lancer la pile Étape 1
+### 3. (Facultatif) Installer le vrai cerveau lent
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install_slow_brain.ps1
+```
+Télécharge llama.cpp (CUDA) et un modèle 4B, puis teste le tout. Sans cette étape, le module 10 utilise le faux cerveau.
+
+### 4. Lancer la pile Étape 1
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/run_step1.ps1
 ```

@@ -35,3 +35,7 @@ data/logs/
 Thumbs.db
 .vscode/
 .idea/
+
+# Cerveau lent installe localement
+tools/
+config/slow_brain.json
