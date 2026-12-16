@@ -4,7 +4,7 @@ Système Rapide (50 Hz, budget <= 2,0 Go VRAM sur RTX 3050). Gère l'arbitrage d
 ## Entrée de transcription
 
 Le service `speech_transcriber` écoute les trames flottantes normalisées sur
-`audio.user.clean`, regroupe les segments jusqu'à 650 ms de silence, puis publie
+`audio.user.clean`, regroupe les segments jusqu'à 450 ms de silence, puis publie
 `audio.transcript`. Il charge le modèle Faster-Whisper depuis le disque local sans
 téléchargement automatique. Dépose le modèle CTranslate2 dans
 `models_weights/faster-whisper-small-int8` et installe l'extra `asr` pour l'activer :

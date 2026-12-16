@@ -12,6 +12,8 @@ from shared_contracts.bus_client import BusNode
 from shared_contracts.config_loader import find_repo_root, load_toml
 from shared_contracts.topics import Topic
 
+from .pacing import FrameClock
+
 LOG = logging.getLogger("speech_synthesizer")
 
 
@@ -33,6 +35,7 @@ async def _publish_stream(
     node: BusNode,
     cancel: threading.Event,
     output_lock,
+    clock: FrameClock,
 ) -> None:
     if getattr(model, "has_timings", False):
         stream = model.create_stream(text, voice=voice, speed=speed, lang="fr-fr")
@@ -40,14 +43,14 @@ async def _publish_stream(
             async for samples, source_rate in stream:
                 if cancel.is_set():
                     return
-                await _publish_samples(samples, source_rate, node, cancel, output_lock)
+                await _publish_samples(samples, source_rate, node, cancel, output_lock, clock)
         finally:
             await stream.aclose()
     else:
         # Certains exports ONNX n'exposent pas encore les timings requis par create_stream.
         samples, source_rate = model.create(text, voice=voice, speed=speed, lang="fr-fr")
         if not cancel.is_set():
-            await _publish_samples(samples, source_rate, node, cancel, output_lock)
+            await _publish_samples(samples, source_rate, node, cancel, output_lock, clock)
 
 
 async def _publish_samples(
@@ -56,11 +59,16 @@ async def _publish_samples(
     node: BusNode,
     cancel: threading.Event,
     output_lock,
+    clock: FrameClock,
 ) -> None:
     pcm = np.clip(_resample(samples, source_rate, SAMPLE_RATE), -1.0, 1.0)
     pcm = (pcm * 32767.0).astype(np.int16)
     for offset in range(0, pcm.size, SAMPLES_PER_FRAME):
-        if cancel.wait(FRAME_MS / 1000.0):
+        delay = clock.delay()
+        if delay > 0:
+            if cancel.wait(delay):
+                return
+        elif cancel.is_set():
             return
         frame = pcm[offset:offset + SAMPLES_PER_FRAME]
         if frame.size < SAMPLES_PER_FRAME:
@@ -69,6 +77,7 @@ async def _publish_samples(
             if cancel.is_set():
                 return
             node.publish(Topic.AUDIO_AI_OUT, {"pcm_bytes": frame.tobytes()})
+        clock.advance()
 
 
 def main() -> None:
@@ -115,7 +124,9 @@ def main() -> None:
             cancel.clear()
             node.publish(Topic.VOICE_TURN_STATE, {"state": "SPEAKING"})
             try:
-                asyncio.run(_publish_stream(model, text, voice, speed, node, cancel, output_lock))
+                asyncio.run(
+                    _publish_stream(model, text, voice, speed, node, cancel, output_lock, FrameClock(FRAME_MS / 1000.0))
+                )
             except Exception:
                 LOG.exception("Échec de synthèse vocale")
             finally:
@@ -157,7 +168,10 @@ def main() -> None:
                 continue
 
             text = str(msg.data.get("summary", "")).strip()
-            if msg.data.get("needs_clarification"):
+            # Une certitude modeste ne doit pas remplacer une réponse déjà formulée par
+            # la phrase fixe de clarification. Le cerveau peut répondre prudemment en
+            # s'appuyant sur son résumé; le texte fixe sert uniquement de dernier recours.
+            if msg.data.get("needs_clarification") and not text:
                 text = str(cfg.get("clarification_text", "Je n'ai pas bien compris. Peux-tu répéter ?"))
             if not text:
                 continue

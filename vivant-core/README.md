@@ -10,6 +10,8 @@ Dépôt de référence et socle **Étape 1** conçu pour faire tourner une IA co
 - **iGPU** : Intel UHD Graphics 770 — *Rendu avatar VRM & chambre 3D (0 Mo pris sur la RTX 3050)*
 - **Stockage** : SSD NVMe 1 To — *Mémoire épisodique (.opus, .webp), SQLite, index vectoriels*
 
+> **Avancement** : voir `docs/04_AVANCEMENT.md` (ce qui est validé, ce qui reste à tester sur le PC, trou connu sur les stimuli émotionnels).
+
 ## Architecture en Dossiers (1 Module = 1 Service Autonome)
 
 ### Étape 1 — Socle Nerveux, Gouverneur & Audio (socle présent)

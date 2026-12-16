@@ -25,7 +25,7 @@ def build_backend():
         else:
             print(
                 f"[slow_cognition] ATTENTION : llama-server ne répond pas sur {backend.base_url}. "
-                "L'IA dira « Peux-tu répéter ? » tant que le serveur n'est pas lancé.",
+                "Il termine peut-être son chargement; les prochaines demandes réessaieront.",
                 flush=True,
             )
         return backend
@@ -86,10 +86,12 @@ def main() -> None:
             if gate.allow(now, last_think, pending):
                 pending = False
                 thinking_id = uuid.uuid4().hex
+                seq_at_start = state.text_seq
                 for intent in engine.think_stream(
                     state.to_context(), keep_going, thinking_id=thinking_id
                 ):
                     node.publish(Topic.BRAIN_INTENT, intent.model_dump(mode="json"))
+                state.consume_user_text(seq_at_start)  # répondu : on n'y revient pas
                 last_think = time.monotonic()
     except KeyboardInterrupt:
         pass

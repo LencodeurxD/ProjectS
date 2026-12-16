@@ -34,6 +34,8 @@ py-modules = []
 testpaths = [
   "modules/00_shared_contracts/tests",
   "modules/03_hardware_governor/tests",
+  "modules/06_audio_aec_tse/tests",
+  "modules/08_fast_voice_duplex/tests",
   "modules/10_slow_cognition/tests",
   "modules/11_homeostasis_engine/tests",
   "modules/12_theory_of_mind/tests",

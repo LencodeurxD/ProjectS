@@ -23,6 +23,15 @@ class SlowState:
     sensory_confidence: float = 1.0
     tier: int = 1
     known_facts: list[str] = field(default_factory=list)
+    text_seq: int = 0  # incrémenté à chaque nouvelle phrase entendue
+
+    def consume_user_text(self, seq_at_start: int) -> None:
+        """Une phrase déjà traitée ne doit plus déclencher de réponse (sinon : répétition en boucle
+        à chaque changement d'émotion). Si une NOUVELLE phrase est arrivée pendant la réflexion,
+        on la garde."""
+        if self.text_seq == seq_at_start:
+            self.user_text = ""
+            self.sensory_confidence = 1.0
 
     def to_context(self):
         from .models import ThoughtContext
@@ -74,6 +83,7 @@ class SlowState:
         elif topic == Topic.BRAIN_STIMULUS:
             text = data.get("user_text") or data.get("note") or ""
             self.user_text = str(text)
+            self.text_seq += 1
             self.sensory_confidence = max(0.0, min(1.0, float(data.get("confidence", 1.0))))
             notable = True
 

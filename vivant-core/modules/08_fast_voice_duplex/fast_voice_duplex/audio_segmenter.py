@@ -61,6 +61,17 @@ class UtteranceSegmenter:
             self.pre_roll.append(samples.copy())
         return None
 
+    def tick(self, now: float) -> np.ndarray | None:
+        """À appeler régulièrement, même sans nouvelle trame : le module 06 ne transmet pas les
+        trames silencieuses, donc la fin de phrase ne peut être détectée que par l'horloge."""
+        if (
+            self.frames
+            and self.last_speech_at is not None
+            and now - self.last_speech_at >= self.silence_seconds
+        ):
+            return self._finish()
+        return None
+
     def _finish(self) -> np.ndarray | None:
         frames = self.frames
         speech_frames = self.speech_frames

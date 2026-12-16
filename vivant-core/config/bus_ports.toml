@@ -3,4 +3,4 @@ host = "127.0.0.1"
 xsub_port = 5550
 xpub_port = 5551
 control_port = 5552
-hwm = 10
+hwm = 100

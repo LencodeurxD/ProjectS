@@ -137,6 +137,14 @@ def main() -> None:
     try:
         while True:
             msg = node.poll_one(timeout_ms=20)
+            if model is not None:
+                # Fin de phrase par l'horloge : aucune trame n'arrive pendant ton silence.
+                ended = segmenter.tick(time.monotonic())
+                if ended is not None:
+                    try:
+                        utterances.put_nowait(ended)
+                    except queue.Full:
+                        LOG.warning("File d'inférence pleine; segment ignoré pour garder la latence basse")
             if not msg or msg.topic != Topic.AUDIO_USER_CLEAN:
                 continue
             if model is None:

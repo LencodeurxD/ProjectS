@@ -9,21 +9,26 @@ $brainCfgPath = "config\slow_brain.json"
 if ((Test-Path $brainCfgPath) -and -not $env:VIVANT_SLOW_BACKEND) {
     $brain = Get-Content $brainCfgPath -Raw | ConvertFrom-Json
     if ((Test-Path $brain.server_exe) -and (Test-Path $brain.model)) {
-        Write-Host "Demarrage du cerveau lent (llama-server)..." -ForegroundColor Cyan
-        $brainProc = Start-Process -PassThru -WindowStyle Hidden -FilePath $brain.server_exe -ArgumentList $brain.server_args
         $env:VIVANT_SLOW_BACKEND = "llama"
         $env:VIVANT_LLAMA_URL = "http://127.0.0.1:$($brain.port)"
-        $ready = $false
-        $deadline = (Get-Date).AddSeconds(90)
-        while ((Get-Date) -lt $deadline -and -not $brainProc.HasExited) {
-            try {
-                $h = Invoke-WebRequest -UseBasicParsing -Uri "$($env:VIVANT_LLAMA_URL)/health" -TimeoutSec 2
-                if ($h.StatusCode -eq 200) { $ready = $true; break }
-            }
-            catch { Start-Sleep -Milliseconds 700 }
+        # Un llama-server deja actif sur ce port (reste d'un lancement precedent) est reutilise :
+        # en demarrer un second doublerait la VRAM prise (~2,4 Go chacun) et mettrait le PC en Palier 3.
+        $alreadyUp = $false
+        try {
+            $h0 = Invoke-WebRequest -UseBasicParsing -Uri "$($env:VIVANT_LLAMA_URL)/health" -TimeoutSec 2
+            if ($h0.StatusCode -eq 200) { $alreadyUp = $true }
         }
-        if ($ready) { Write-Host "Cerveau lent pret." -ForegroundColor Green }
-        else { Write-Host "ATTENTION : le cerveau lent ne repond pas (l'IA dira 'Peux-tu repeter ?')." -ForegroundColor Yellow }
+        catch { }
+        if ($alreadyUp) {
+            Write-Host "Cerveau lent deja actif sur le port $($brain.port) : on le reutilise." -ForegroundColor Green
+        }
+        else {
+            Write-Host "Demarrage du cerveau lent (llama-server)..." -ForegroundColor Cyan
+            $brainProc = Start-Process -PassThru -WindowStyle Hidden -FilePath $brain.server_exe -ArgumentList $brain.server_args
+        }
+        if (-not $alreadyUp) {
+            Write-Host "Le cerveau lent charge en arriere-plan; l'audio demarre sans attendre." -ForegroundColor Yellow
+        }
     }
     else {
         Write-Host "config\slow_brain.json present mais serveur ou modele introuvable : faux cerveau." -ForegroundColor Yellow
