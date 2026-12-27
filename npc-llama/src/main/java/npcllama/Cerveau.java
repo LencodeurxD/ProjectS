@@ -311,6 +311,9 @@ public final class Cerveau {
             }
 
             if (direct) {
+                if (pnj.demandeMontrerLieu(texte)) {
+                    pnj.montrerLieu(joueur, texte);
+                }
                 e.enAttenteReactionGroupe = false;
                 e.reactionArrivee = false;
                 e.tourArrivee = false;
@@ -342,6 +345,9 @@ public final class Cerveau {
     private static void annuler(Etat e) {
         e.generation++;
         e.occupe = false;
+        if (e.pnj != null) {
+            e.pnj.definirEcriture(false);
+        }
         e.reponse = null;
         e.relanceDemandee = false;
         e.declenchementProgramme = 0;
@@ -379,6 +385,7 @@ public final class Cerveau {
 
         final int jeton = ++e.generation;
         e.occupe = true;
+        e.pnj.definirEcriture(true);
         e.tourAutonome = autonome;
         e.declenchementProgramme = 0;
         e.relanceDemandee = false;
@@ -530,6 +537,7 @@ public final class Cerveau {
                             + (msg.isEmpty() ? "" : " : " + couper(msg)) + ")");
                 }
                 e.occupe = false;
+                e.pnj.definirEcriture(false);
                 e.tourAutonome = false;
                 e.tourArrivee = false;
                 e.reactionArrivee = false;
@@ -546,6 +554,7 @@ public final class Cerveau {
                 }
                 e.evenement = null;
                 e.occupe = false;
+                e.pnj.definirEcriture(false);
                 e.reponse = null;
                 e.tourAutonome = false;
                 e.autoriseSilence = false;
@@ -556,6 +565,7 @@ public final class Cerveau {
                 // pour répondre une seule fois au fil le plus récent (évite les doubles messages confus).
                 ServerPlayer j = serveur.getPlayerList().getPlayer(e.joueur);
                 e.occupe = false;
+                e.pnj.definirEcriture(false);
                 e.reponse = null;
                 e.relanceDemandee = false;
                 e.autoriseSilence = false;
@@ -571,6 +581,7 @@ public final class Cerveau {
                 if (j != null) {
                     e.dejaReessaye = true;
                     e.occupe = false;
+                    e.pnj.definirEcriture(false);
                     lancer(serveur, e, e.tourAutonome, j.getGameProfile().getName(), amorceLibre);
                     return;
                 }
@@ -603,8 +614,8 @@ public final class Cerveau {
             case "sukuna" -> "\nEn jeu, tu n'obéis à personne : tu explores et tu chasses de ton côté. Tu n'acceptes une demande "
                     + "que pour un bon combat contre un monstre, ou après un cadeau de valeur (diamant, émeraude, or). "
                     + "Regarde ce que tu fais vraiment pour savoir si tu as accepté ou refusé.";
-            case "femme" -> "\nEn jeu, tu suis le joueur de toi-même, tu le protèges, et tu lui offres sans qu'il demande des fleurs "
-                    + "ou de la nourriture que tu as vraiment trouvées. Tu es contente de lui faire plaisir.";
+            case "femme" -> "\nEn jeu, tu vis ta propre vie (couper du bois, explorer, cueillir des fleurs pour lui), tu le protèges, et tu lui offres "
+                    + "des fleurs ou de la nourriture que tu as vraiment trouvées. Tu ne prétends JAMAIS avoir vu un lac ou un lieu absent de tes vraies observations.";
             default -> "";
         };
     }
@@ -616,9 +627,9 @@ public final class Cerveau {
                 + "en tenant compte de ce qui a été dit avant. Tu as tes goûts, tes opinions et ton humeur : tu peux être pas d'accord, "
                 + "hésiter, changer d'avis, t'intéresser à l'autre, avouer que tu sais pas ou que t'as pas compris. "
                 + "Adapte-toi au ton et au français du joueur (québécois compris). Tu n'es pas toujours en train de vanner. "
-                + "\nTu peux marcher, suivre le joueur, rester sur place, taper les monstres, attaquer une créature qu'on te désigne, "
-                + "miner un peu de terre, ramasser ce qu'on te lance dans ton sac et le redonner. Tu ne peux pas construire, fabriquer, "
-                + "ni miner autre chose que de la terre. Ne prétends jamais avoir fait une action qui n'est pas indiquée dans ce que tu fais vraiment."
+                + "\nTu peux marcher, suivre le joueur s'il te le demande, rester sur place, couper des arbres, transformer tes bûches en planches sur un établi, "
+                + "explorer de nouveaux secteurs, guider le joueur vers un lieu que tu as VRAIMENT vu (lac, arbre, coffre, fleur), taper les monstres, miner de la terre, "
+                + "ramasser ce qu'on te lance et le redonner. Ne prétends JAMAIS avoir vu un lac, un village, une grotte ou fait une action qui n'est pas écrite dans 'Ce que tu fais VRAIMENT'."
                 + "\nRègles : pas de théâtre RP ni de description d'action. "
                 + "Ne finis JAMAIS ton message par un faux choix binaire du genre « tu veux faire X ou Y ? ». "
                 + "Si on te pose une question précise de lore, réponds-y franchement. "
@@ -661,6 +672,7 @@ public final class Cerveau {
                 continue;
             }
             if (e.occupe) {
+                e.pnj.definirEcriture(true);
                 String nom = e.pnj.getName().getString();
                 if (serveur.getTickCount() % 10 == 0 && e.joueur != null && maintenant - e.debutRequete > 900) {
                     enTrainDeTaper.computeIfAbsent(e.joueur, k -> new ArrayList<>()).add(nom);
@@ -707,6 +719,7 @@ public final class Cerveau {
                     boolean etaitArrivee = e.tourArrivee;
                     boolean relancer = e.relanceDemandee;
                     e.occupe = false;
+                    e.pnj.definirEcriture(false);
                     e.reponse = null;
                     e.tourAutonome = false;
                     e.tourArrivee = false;
