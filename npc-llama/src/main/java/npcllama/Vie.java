@@ -65,6 +65,7 @@ public final class Vie {
                     s.dernierCoup = maintenant;
                     pnj.getLookControl().setLookAt(j, 30.0F, 30.0F);
                     pnj.faire(NpcEntity.Geste.FRAPPER);
+                    if (pnj.getPerso().equals("femme")) pnj.esprit.vivre(nom(j) + " t'a donné un coup.", 7);
                     if (Reglages.config.reactions_evenements) {
                         Cerveau.evenementUrgent(j.server, j, pnj, nom(j) + " vient de te donner un coup.",
                                 nom(j) + " vient de te taper.", false);

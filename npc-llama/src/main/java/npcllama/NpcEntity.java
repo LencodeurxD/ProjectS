@@ -48,6 +48,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.control.BodyRotationControl;
 import net.minecraft.world.entity.ai.control.LookControl;
+import net.minecraft.world.entity.ai.control.MoveControl;
 import net.minecraft.world.entity.ai.goal.FloatGoal;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
@@ -55,6 +56,7 @@ import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
 import net.minecraft.world.entity.ai.util.DefaultRandomPos;
 import net.minecraft.world.entity.ai.util.LandRandomPos;
 import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.animal.Chicken;
 import net.minecraft.world.entity.animal.Cow;
 import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.entity.animal.Sheep;
@@ -78,7 +80,9 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gameevent.GameEvent;
@@ -125,6 +129,7 @@ public class NpcEntity extends PathfinderMob {
     private static final EntityDataAccessor<Boolean> EN_ECRITURE =
             SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.BOOLEAN);
     private String perso = "margo";
+    Esprit esprit; // créé dans registerGoals
     private UUID suit;
     private boolean reste;
     private Geste geste;
@@ -147,6 +152,9 @@ public class NpcEntity extends PathfinderMob {
     private boolean boisInfini;
     private boolean boisOrdreDuJoueur;
     private boolean notifierPremierBois;
+    private boolean nourritureOrdreActif;
+    private boolean nourriturePourDonner = true;
+    private UUID nourritureDemandeur;
     private String derniereTacheDemandee = "";
     private int hauteurDepart;
     private Geste gesteExpressif;
@@ -260,6 +268,7 @@ public class NpcEntity extends PathfinderMob {
     public NpcEntity(EntityType<? extends NpcEntity> type, Level level) {
         super(type, level);
         this.lookControl = new ControleurRegardHumain(this);
+        this.moveControl = new ControleurMarcheDouce(this);
         setPersistenceRequired();
         if (getNavigation() instanceof GroundPathNavigation nav) {
             nav.setCanOpenDoors(true);
@@ -333,6 +342,8 @@ public class NpcEntity extends PathfinderMob {
         private float bruitX;
         private float bruitY;
         private float bruitZ;
+        private float elanYaw;
+        private float elanPitch;
 
         ControleurRegardHumain(Mob mob) {
             super(mob);
@@ -340,7 +351,6 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public void setLookAt(double x, double y, double z, float maxYaw, float maxPitch) {
-            if (estEnEcriture()) return;
             boolean nouveau = Double.isNaN(derniereX)
                     || (x - derniereX) * (x - derniereX)
                     + (y - derniereY) * (y - derniereY)
@@ -362,13 +372,12 @@ public class NpcEntity extends PathfinderMob {
                         : 0.0F;
             }
             super.setLookAt(x + bruitX, y + bruitY, z + bruitZ, maxYaw, maxPitch);
+            // Vanilla n'oublie la cible qu'après 2 ticks, soit avant la fin du délai de réaction
+            this.lookAtCooldown = delaiReaction + 14;
         }
 
         @Override
         public void tick() {
-            if (estEnEcriture()) {
-                return;
-            }
             if (this.lookAtCooldown > 0) {
                 this.lookAtCooldown--;
                 if (delaiReaction > 0) {
@@ -388,8 +397,11 @@ public class NpcEntity extends PathfinderMob {
                     // Courbe souple : rapide au milieu, ralentit proprement en approchant de la cible
                     float pasYaw = Mth.clamp(errYaw * 0.34F, -Math.min(this.yMaxRotSpeed, 24.0F), Math.min(this.yMaxRotSpeed, 24.0F));
                     float pasPitch = Mth.clamp(errPitch * 0.32F, -Math.min(this.xMaxRotAngle, 18.0F), Math.min(this.xMaxRotAngle, 18.0F));
-                    mob.yHeadRot = mob.yHeadRot + pasYaw;
-                    mob.setXRot(Mth.clamp(mob.getXRot() + pasPitch, -55.0F, 55.0F));
+                    // La tête prend de l'élan puis freine : pas de départ sec
+                    elanYaw += Mth.clamp(pasYaw - elanYaw, -5.0F, 5.0F);
+                    elanPitch += Mth.clamp(pasPitch - elanPitch, -4.0F, 4.0F);
+                    mob.yHeadRot = mob.yHeadRot + elanYaw;
+                    mob.setXRot(Mth.clamp(mob.getXRot() + elanPitch, -55.0F, 55.0F));
                     if (Math.abs(errYaw) < 6.0F) {
                         depassementYaw *= 0.45F;
                     } else {
@@ -398,10 +410,26 @@ public class NpcEntity extends PathfinderMob {
                 }
                 clampHeadRotationToBody();
             } else {
+                elanYaw = 0.0F;
+                elanPitch = 0.0F;
                 // Retour très doux du regard vers l'horizon quand aucune cible active
                 mob.setXRot(Mth.lerp(0.08F, mob.getXRot(), 0.0F));
                 clampHeadRotationToBody();
             }
+        }
+    }
+
+    /** Vanilla peut tourner un mob de 90° en un seul tick : on limite pour un virage lisible. */
+    private static final class ControleurMarcheDouce extends MoveControl {
+        ControleurMarcheDouce(Mob mob) {
+            super(mob);
+        }
+
+        @Override
+        protected float rotlerp(float depart, float cible, float maximum) {
+            float ecart = Math.abs(Mth.wrapDegrees(cible - depart));
+            float pas = Mth.clamp(ecart * 0.45F, 6.0F, 32.0F);
+            return super.rotlerp(depart, cible, Math.min(maximum, pas));
         }
     }
 
@@ -410,11 +438,6 @@ public class NpcEntity extends PathfinderMob {
         return new BodyRotationControl(this) {
             @Override
             public void clientTick() {
-                // Gel strict pendant l'écriture dans le chat
-                if (estEnEcriture()) {
-                    yBodyRotO = yBodyRot;
-                    return;
-                }
                 // Rotation du torse fluide comme un joueur au lieu d'un snap de mob
                 double dx = getX() - xo;
                 double dz = getZ() - zo;
@@ -453,12 +476,15 @@ public class NpcEntity extends PathfinderMob {
         goalSelector.addGoal(8, new ArriveeJoueurGoal());   // regarde autour puis vers le joueur à l'apparition
         goalSelector.addGoal(9, new CouperBoisOrdreGoal()); // ordre explicite couper du bois (ponctuel ou continu)
         goalSelector.addGoal(9, new MinerGoal());           // ordre explicite miner de la terre (ponctuel ou continu)
+        goalSelector.addGoal(9, new ChercherNourritureGoal()); // vraie recherche de nourriture (sac, sol, cultures, chasse)
         goalSelector.addGoal(10, new GesteExpressifGoal()); // gestes spontanés choisis par l'IA (sautiller, sneak, regarder)
         goalSelector.addGoal(11, new RamasserGoal());       // ramasse cadeaux / butin
         goalSelector.addGoal(12, new SuivreGoal());         // ordre explicite /pnj suivre
         goalSelector.addGoal(13, new SocialAttenteGoal());  // attente naturelle après avoir parlé
-        goalSelector.addGoal(14, new ObjectifGoal());       // bois -> craft planches, exploration, fleurs, cadeaux
-        goalSelector.addGoal(15, new EnnuiGoal());          // ramasse feuilles/herbe/objets en attendant
+        goalSelector.addGoal(13, esprit = new Esprit(this)); // Femme : ses propres décisions
+        goalSelector.addGoal(14, new VieLibre(this));       // Femme : vit sa vie quand rien n'est demandé
+        goalSelector.addGoal(15, new ObjectifGoal());       // bois -> craft planches, exploration, fleurs, cadeaux
+        goalSelector.addGoal(16, new EnnuiGoal());          // ramasse feuilles/herbe/objets en attendant
     }
 
     public void configurer(String id, Reglages.Perso p) {
@@ -494,9 +520,13 @@ public class NpcEntity extends PathfinderMob {
         }
     }
 
+    /** Vrai quand le joueur a été proche depuis l'ordre de rester. */
+    private boolean resteJoueurVu;
+
     public void rester() {
         suit = null;
         reste = true;
+        resteJoueurVu = false;
         guideCible = null;
         rejoindreJoueur = null;
         rejoindreTicks = 0;
@@ -563,19 +593,10 @@ public class NpcEntity extends PathfinderMob {
             if (combatActif || proie != null || terreAMiner > 0 || boisOrdreActif) {
                 return;
             }
-            if (!ecritureChatActive) {
-                yawEcriture = getYRot();
-                headYawEcriture = getYHeadRot();
-                pitchEcriture = getXRot();
-                bodyYawEcriture = yBodyRot;
-                ecritureChatActive = true;
-            }
+            // Seulement l'indicateur « écrit... » : elle continue ce qu'elle faisait
             entityData.set(EN_ECRITURE, true);
             majEcriture = maintenant;
             enAttenteReponse = false;
-            gesteTicks = 0;
-            appliquerGelEcriture();
-            changerMode(Mode.SOCIAL);
         } else {
             boolean etaitEnEcriture = ecritureChatActive;
             ecritureChatActive = false;
@@ -601,6 +622,10 @@ public class NpcEntity extends PathfinderMob {
             if (mode == Mode.SOCIAL) changerMode(Mode.OBJECTIF);
             return false;
         }
+        // Sécurité : ne pas laisser « écrit... » affiché si le modèle ne répond jamais
+        if (entityData.get(EN_ECRITURE) && System.currentTimeMillis() - majEcriture > 45_000L) {
+            entityData.set(EN_ECRITURE, false);
+        }
         // Sécurité si Cerveau ne rappelle pas (ex: crash serveur llama)
         if (ecritureChatActive && System.currentTimeMillis() - majEcriture > 45_000L) {
             ecritureChatActive = false;
@@ -614,10 +639,6 @@ public class NpcEntity extends PathfinderMob {
 
     private void appliquerGelEcriture() {
         arreterMouvement();
-        Vec3 v = getDeltaMovement();
-        if (v.x != 0.0 || v.z != 0.0) {
-            setDeltaMovement(0.0, v.y, 0.0);
-        }
         if (getPose() != Pose.STANDING) {
             setPose(Pose.STANDING);
         }
@@ -900,6 +921,7 @@ public class NpcEntity extends PathfinderMob {
         if (pos == null) return;
         BlockState etat = level().getBlockState(pos);
         if (!estBlocInstantane(etat)) return;
+        if (esprit.protege(pos)) return; // ce qu'elle a planté
         swing(InteractionHand.MAIN_HAND);
         level().levelEvent(2001, pos, Block.getId(etat));
         if (versCadeaux && estFleurInstant(etat)) {
@@ -1229,6 +1251,8 @@ public class NpcEntity extends PathfinderMob {
         boisInfini = false;
         boisOrdreDuJoueur = false;
         boisRestants = 0;
+        nourritureOrdreActif = false;
+        nourritureDemandeur = null;
         guideCible = null;
         gesteExpressif = null;
         gesteExpressifTicks = 0;
@@ -1326,6 +1350,116 @@ public class NpcEntity extends PathfinderMob {
         } else {
             couperBois(joueur, true);
         }
+    }
+
+
+    /** Applique une émotion retournée par le modèle ou la conscience continue. */
+    public void appliquerEmotionParNom(String nom, float intensite) {
+        if (nom == null || nom.isBlank()) return;
+        Emotion cible = switch (nom.toLowerCase(Locale.ROOT).trim()) {
+            case "enthousiasme" -> Emotion.ENTHOUSIASME;
+            case "concentration" -> Emotion.CONCENTRATION;
+            case "fierte", "fierté" -> Emotion.FIERTE;
+            case "inquietude", "inquiétude" -> Emotion.INQUIETUDE;
+            case "ennui" -> Emotion.ENNUI;
+            case "affection" -> Emotion.AFFECTION;
+            case "frustration" -> Emotion.FRUSTRATION;
+            default -> Emotion.CURIOSITE;
+        };
+        definirEmotion(cible, intensite);
+    }
+
+    /** Démarre la vraie recherche de nourriture (sac -> sol -> baies/cultures/melons -> chasse). */
+    public void chercherNourriture(ServerPlayer joueur, String mode) {
+        abandonner();
+        reste = false;
+        suit = null;
+        enAttenteReponse = false;
+        resultat = null;
+        nourritureOrdreActif = true;
+        nourriturePourDonner = !"garder".equalsIgnoreCase(mode);
+        nourritureDemandeur = joueur == null ? null : joueur.getUUID();
+        demandeur = nourritureDemandeur;
+        intention = nourriturePourDonner ? "trouver de la nourriture pour le joueur" : "faire des réserves de nourriture";
+        activiteActuelle = "cherche de la nourriture";
+        actionCourtTerme = activiteActuelle;
+    }
+
+    /** Exécute une liste d'actions structurées comprises directement par le LLM (plus de regex rigides). */
+    public void executerActionsStructurees(ServerPlayer joueur, List<Actions.Action> actions) {
+        if (actions == null || actions.isEmpty()) return;
+        for (Actions.Action act : actions) {
+            switch (act.type()) {
+                case "STOP" -> abandonner();
+                case "CHERCHER_NOURRITURE" -> chercherNourriture(joueur, act.modeOuDefaut("donner"));
+                case "COLLECTER" -> {
+                    String res = act.cibleOuDefaut("bois").toLowerCase(Locale.ROOT);
+                    boolean max = "max".equalsIgnoreCase(act.mode());
+                    if (res.contains("nourriture") || res.contains("manger") || res.contains("baie")
+                            || res.contains("carotte") || res.contains("patate") || res.contains("melon")) {
+                        chercherNourriture(joueur, "donner");
+                    } else if (res.contains("terre") || res.contains("dirt")) {
+                        if (joueur != null) miner(joueur, max);
+                    } else {
+                        if (joueur != null) couperBois(joueur, max, true);
+                    }
+                }
+                case "DONNER" -> {
+                    if (joueur != null) {
+                        String cible = act.cibleOuDefaut("tout");
+                        if ("nourriture".equalsIgnoreCase(cible)) {
+                            donnerNourritureAuJoueur(joueur);
+                        } else {
+                            rendre(joueur, "donne-moi " + cible);
+                        }
+                    }
+                }
+                case "ATTAQUER" -> {
+                    if (joueur != null && obeit(joueur, act.cibleOuDefaut("auto"), 0, true, false)) {
+                        attaquer(joueur, act.cibleOuDefaut("auto"));
+                    }
+                }
+                case "DEPLACER" -> {
+                    String m = act.modeOuDefaut("rejoindre");
+                    switch (m) {
+                        case "suivre" -> { if (joueur != null) suivre(joueur.getUUID()); }
+                        case "rester" -> rester();
+                        case "rejoindre" -> { if (joueur != null) rejoindre(joueur); }
+                        default -> { }
+                    }
+                }
+                case "GUIDER" -> {
+                    if (joueur != null) {
+                        montrerLieu(joueur, act.lieu().isEmpty() ? act.cible() : act.lieu());
+                    }
+                }
+                case "CONSTRUIRE_BASE" -> autoriserBase();
+                case "GESTE" -> {
+                    switch (act.modeOuDefaut("saluer")) {
+                        case "sautiller" -> lancerGesteExpressif(Geste.SAUTILLER, joueur, 46);
+                        case "regarder_autour" -> lancerGesteExpressif(Geste.REGARDER_AUTOUR, joueur, 44);
+                        case "sneak_approche" -> lancerGesteExpressif(Geste.SNEAK_APPROCHE, joueur, 54);
+                        default -> lancerGesteExpressif(Geste.SALUER, joueur, 22);
+                    }
+                }
+                default -> { }
+            }
+        }
+    }
+
+    private boolean donnerNourritureAuJoueur(ServerPlayer sp) {
+        if (sp == null) return false;
+        ItemStack pile = prendre(cadeaux, NpcEntity::bonneNourriture, 8);
+        if (pile.isEmpty()) {
+            pile = prendre(sac, NpcEntity::bonneNourriture, 8);
+        }
+        if (pile.isEmpty()) return false;
+        if (distanceToSqr(sp) <= 25.0) {
+            offrir(sp, pile);
+            return true;
+        }
+        cadeaux.addItem(pile);
+        return false;
     }
 
     /** Déclenche les gestes ou actions choisis librement par le modèle (via balises invisibles). */
@@ -1534,7 +1668,7 @@ public class NpcEntity extends PathfinderMob {
     public void noterPreferenceJoueur(String texte) {
         if (texte == null || texte.isBlank()) return;
         String t = texte.toLowerCase(Locale.ROOT);
-        if (t.matches("(?s).*(maison|base|abri|construi|b[âa]ti|bois|arbre|b[ûu]che|pierre).*")) {
+        if (!estFemme() && t.matches("(?s).*(maison|base|abri|construi|b[âa]ti|bois|arbre|b[ûu]che|pierre).*")) {
             baseAutorisee = true;
         }
         if (t.matches("(?s).*(sapin|[ée]pic[ée]a|spruce).*")) preferenceBois = "spruce";
@@ -1819,6 +1953,8 @@ public class NpcEntity extends PathfinderMob {
             action = boisInfini
                     ? "tu coupes du bois en continu (" + nbBuches + " bûches dans ton inventaire)"
                     : "tu es en train de couper du bois (" + nbBuches + " bûches dans ton inventaire)";
+        } else if (nourritureOrdreActif) {
+            action = "tu cherches de la nourriture (sac, sol, baies/carottes/patates/melons ou chasse)";
         } else if (terreAMiner > 0) {
             action = terreInfinie
                     ? "tu mines de la terre en continu"
@@ -2008,7 +2144,7 @@ public class NpcEntity extends PathfinderMob {
 
     private void apresChasse(Mob mort) {
         zonesButin.put(mort.blockPosition().immutable(), System.currentTimeMillis() + 8_000L);
-        if (estFemme()) {
+        if (estFemme() || nourritureOrdreActif) {
             for (ItemEntity objet : level().getEntitiesOfClass(ItemEntity.class, mort.getBoundingBox().inflate(2.5),
                     o -> o.isAlive() && bonneNourriture(o.getItem()))) {
                 ItemStack resteSac = cadeaux.addItem(objet.getItem().copy());
@@ -2371,6 +2507,16 @@ public class NpcEntity extends PathfinderMob {
         if (isInWater()) ticksDansEau++;
         else ticksDansEau = 0;
 
+        // « Rester » se termine tout seul quand le joueur s'éloigne (plus de 16 blocs)
+        if (reste) {
+            if (level().getNearestPlayer(this, 16.0) != null) {
+                resteJoueurVu = true;
+            } else if (resteJoueurVu) {
+                reste = false;
+                resteJoueurVu = false;
+            }
+        }
+
         // PRIORITÉ ABSOLUE : gel total tant que Cerveau affiche "est en train d'écrire..."
         if (enTrainDEcrire()) {
             appliquerGelEcriture();
@@ -2395,7 +2541,7 @@ public class NpcEntity extends PathfinderMob {
             changerMode(Mode.OBJECTIF);
         }
         // Regard parallèle naturel vers le joueur quand elle est calme tout près de lui
-        if (estFemme() && !ecritureChatActive && !combatActif && !isInWater() && tickCount % 25 == 0 && getNavigation().isDone()) {
+        if (estFemme() && baseAutorisee && !ecritureChatActive && !combatActif && !isInWater() && tickCount % 25 == 0 && getNavigation().isDone()) {
             Player jProche = level().getNearestPlayer(this, 10.0);
             if (jProche != null && !jProche.isSpectator() && hasLineOfSight(jProche)) {
                 Vec3 oeil = jProche.getEyePosition();
@@ -2419,7 +2565,10 @@ public class NpcEntity extends PathfinderMob {
             actualiserEmotion();
             gererTorche();
             antiBlocage();
-            if (estFemme()) vieDeFemme();
+            if (estFemme()) {
+                vieDeFemme();
+                esprit.battement();
+            }
             else if (estSukuna()) vieDeSukuna();
             vieSocialeDeJoueur();
             parlerSpontanement();
@@ -2498,6 +2647,77 @@ public class NpcEntity extends PathfinderMob {
         arriveeFaite = true;
         if (estSukuna()) { suit = null; reste = false; }
     }
+
+    // ---------- Accès pour VieLibre ----------
+
+    boolean libreDeVivre(ServerPlayer sp) {
+        if (!estFemme() || mode != Mode.OBJECTIF || !arriveeFaite || ecritureChatActive || enAttenteReponse
+                || reste || suit != null || guideCible != null || rejoindreJoueur != null || proie != null
+                || terreAMiner > 0 || boisOrdreActif || nourritureOrdreActif || gesteExpressif != null
+                || baseAutorisee || combatActif || isInWater()) {
+            return false;
+        }
+        // Si elle a un cadeau à offrir, on laisse l'ancien objectif le donner
+        long maintenant = System.currentTimeMillis();
+        boolean faim = sp.getFoodData().getFoodLevel() <= 14 && !sp.isCreative();
+        if (faim && maintenant >= prochainRepas
+                && (contient(cadeaux, NpcEntity::bonneNourriture) || contient(sac, NpcEntity::bonneNourriture))) {
+            return false;
+        }
+        return maintenant < prochaineFleur || compterFleurs(cadeaux) == 0;
+    }
+
+    Emotion humeur() { return emotion; }
+
+    void noterActivite(String quoi) {
+        activiteActuelle = quoi;
+        actionCourtTerme = quoi;
+    }
+
+    boolean marcherVers(BlockPos p, double vitesse, int distanceArret) {
+        return allerVers(p.getX() + 0.5, p.getY(), p.getZ() + 0.5, vitesse, distanceArret);
+    }
+
+    boolean solSur(BlockPos p) { return estTerreFerme(p); }
+
+    BlockPos fleurProche(int rayon) {
+        return compterFleurs(cadeaux) >= 2 ? null : chercherFleurAccessible(rayon);
+    }
+
+    BlockPos riveProche(int rayon) { return chercherBordDeLac(rayon); }
+
+    void cueillir(BlockPos p) { casserInstantaneEnMarchant(p, true); }
+
+    // ---------- Accès pour Esprit ----------
+
+    String butsActifs() {
+        return goalSelector.getAvailableGoals().stream().filter(net.minecraft.world.entity.ai.goal.WrappedGoal::isRunning)
+                .map(g -> g.getGoal().getClass().getSimpleName()).collect(java.util.stream.Collectors.joining(","));
+    }
+
+    boolean disponible() {
+        return estFemme() && arriveeFaite && !ecritureChatActive && !reste && suit == null && guideCible == null
+                && rejoindreJoueur == null && proie == null && terreAMiner == 0 && !boisOrdreActif
+                && !nourritureOrdreActif && !combatActif && !isInWater();
+    }
+
+    List<SimpleContainer> poches() { return List.of(sac, cadeaux); }
+
+    String inventaire() {
+        java.util.Map<String, Integer> total = new java.util.TreeMap<>();
+        for (SimpleContainer c : poches()) {
+            for (int i = 0; i < c.getContainerSize(); i++) {
+                ItemStack s = c.getItem(i);
+                if (!s.isEmpty()) total.merge(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.getItem()).toString(),
+                        s.getCount(), Integer::sum);
+            }
+        }
+        return total.isEmpty() ? "rien" : total.toString();
+    }
+
+    ItemStack outil(BlockState etat) { return choisirOutilReelPour(etat); }
+
+    void frapper(Mob cible) { frapperCommeJoueur(cible, false); }
 
     // ---------- GOALS ----------
 
@@ -4126,6 +4346,163 @@ public class NpcEntity extends PathfinderMob {
             }
         }
         @Override public void stop() { objet = null; arreterMouvement(); }
+    }
+
+
+    /**
+     * Vraie recherche autonome de nourriture :
+     * 1) Vérifie cadeaux et sac
+     * 2) Ramasse tout aliment déjà au sol
+     * 3) Cueille baies sucrées mûres, carottes, patates, blé, betteraves ou melons
+     * 4) Sinon chasse un animal comestible (vache, cochon, mouton, poulet)
+     */
+    private class ChercherNourritureGoal extends Goal {
+        private int recalcul;
+        private int duree;
+        private BlockPos cultureCible;
+        private ItemEntity objetCible;
+
+        ChercherNourritureGoal() { setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK)); }
+
+        @Override public boolean canUse() { return nourritureOrdreActif && !ecritureChatActive && proie == null; }
+        @Override public boolean canContinueToUse() { return nourritureOrdreActif && !ecritureChatActive && proie == null && duree < 20 * 45; }
+        @Override public void start() { recalcul = 0; duree = 0; cultureCible = null; objetCible = null; }
+        @Override public boolean requiresUpdateEveryTick() { return true; }
+
+        @Override public void tick() {
+            duree++;
+            ServerPlayer sp = nourritureDemandeur == null ? joueurEnLignePrincipal()
+                    : ((ServerLevel) level()).getServer().getPlayerList().getPlayer(nourritureDemandeur);
+
+            // 1. Déjà de la nourriture dans le sac ou cadeaux ?
+            if (contient(cadeaux, NpcEntity::bonneNourriture) || contient(sac, NpcEntity::bonneNourriture)) {
+                if (nourriturePourDonner && sp != null) {
+                    if (distanceToSqr(sp) <= 20.0) {
+                        donnerNourritureAuJoueur(sp);
+                        nourritureOrdreActif = false;
+                        return;
+                    }
+                    if (recalcul-- <= 0) {
+                        recalcul = 10;
+                        allerVers(sp.getX(), sp.getY(), sp.getZ(), 1.0, 2);
+                    }
+                    getLookControl().setLookAt(sp.getEyePosition());
+                    return;
+                }
+                noter("tu as déjà de la nourriture dans ton sac");
+                nourritureOrdreActif = false;
+                return;
+            }
+
+            // 2. Aliment posé au sol à proximité
+            if (objetCible == null || !objetCible.isAlive()) {
+                objetCible = level().getEntitiesOfClass(ItemEntity.class, getBoundingBox().inflate(20, 6, 20),
+                        o -> o.isAlive() && bonneNourriture(o.getItem()))
+                        .stream().min(Comparator.comparingDouble(NpcEntity.this::distanceToSqr)).orElse(null);
+            }
+            if (objetCible != null) {
+                if (distanceToSqr(objetCible) <= 4.0) {
+                    ItemStack resteSac = cadeaux.addItem(objetCible.getItem().copy());
+                    if (resteSac.isEmpty()) objetCible.discard();
+                    else objetCible.setItem(resteSac);
+                    objetCible = null;
+                    return;
+                }
+                if (recalcul-- <= 0) {
+                    recalcul = 10;
+                    getNavigation().moveTo(objetCible, 1.0);
+                }
+                getLookControl().setLookAt(objetCible.getX(), objetCible.getY() + 0.2, objetCible.getZ());
+                return;
+            }
+
+            // 3. Cueillir baies sucrées / carottes / patates / melons
+            if (cultureCible == null || !estNourritureRecoltable(level().getBlockState(cultureCible))) {
+                cultureCible = chercherNourritureRecoltable(20);
+            }
+            if (cultureCible != null) {
+                if (blockPosition().distSqr(cultureCible) <= 9.0) {
+                    recolterBlocNourriture(cultureCible);
+                    cultureCible = null;
+                    return;
+                }
+                if (recalcul-- <= 0) {
+                    recalcul = 12;
+                    allerVers(cultureCible.getX() + 0.5, cultureCible.getY(), cultureCible.getZ() + 0.5, 1.0, 1);
+                }
+                getLookControl().setLookAt(cultureCible.getX() + 0.5, cultureCible.getY() + 0.5, cultureCible.getZ() + 0.5);
+                return;
+            }
+
+            // 4. Sinon chasser un animal comestible proche
+            Mob gibierProche = level().getEntitiesOfClass(Animal.class, getBoundingBox().inflate(24, 6, 24),
+                    a -> (a instanceof Cow || a instanceof Pig || a instanceof Sheep || a instanceof Chicken)
+                            && !a.isBaby() && attaquable(a))
+                    .stream().min(Comparator.comparingDouble(NpcEntity.this::distanceToSqr)).orElse(null);
+            if (gibierProche != null) {
+                proie = gibierProche;
+                chasse = true;
+                activiteActuelle = "chasse " + gibierProche.getName().getString() + " pour trouver à manger";
+                return;
+            }
+
+            terminer("tu n'as trouvé aucune nourriture ni animal autour de vous",
+                    "n'a trouvé aucune nourriture à proximité.");
+            nourritureOrdreActif = false;
+        }
+
+        @Override public void stop() { arreterMouvement(); }
+    }
+
+    private boolean estNourritureRecoltable(BlockState s) {
+        if (s.is(Blocks.MELON)) return true;
+        if (s.is(Blocks.SWEET_BERRY_BUSH) && s.hasProperty(SweetBerryBushBlock.AGE)) {
+            return s.getValue(SweetBerryBushBlock.AGE) >= 2;
+        }
+        if (s.getBlock() instanceof CropBlock crop) {
+            return (s.is(Blocks.CARROTS) || s.is(Blocks.POTATOES) || s.is(Blocks.WHEAT) || s.is(Blocks.BEETROOTS))
+                    && crop.isMaxAge(s);
+        }
+        return false;
+    }
+
+    private BlockPos chercherNourritureRecoltable(int rayon) {
+        BlockPos centre = blockPosition();
+        BlockPos meilleur = null;
+        double dMin = Double.MAX_VALUE;
+        for (int dx = -rayon; dx <= rayon; dx += 2) {
+            for (int dz = -rayon; dz <= rayon; dz += 2) {
+                for (int dy = -3; dy <= 3; dy++) {
+                    BlockPos p = centre.offset(dx, dy, dz);
+                    if (estNourritureRecoltable(level().getBlockState(p))) {
+                        double d = p.distSqr(centre);
+                        if (d < dMin) {
+                            dMin = d;
+                            meilleur = p.immutable();
+                        }
+                    }
+                }
+            }
+        }
+        return meilleur;
+    }
+
+    private void recolterBlocNourriture(BlockPos pos) {
+        BlockState etat = level().getBlockState(pos);
+        if (!(level() instanceof ServerLevel monde)) return;
+        swing(InteractionHand.MAIN_HAND);
+        if (etat.is(Blocks.SWEET_BERRY_BUSH)) {
+            int quantite = 1 + random.nextInt(etat.getValue(SweetBerryBushBlock.AGE) >= 3 ? 3 : 2);
+            cadeaux.addItem(new ItemStack(Items.SWEET_BERRIES, quantite));
+            level().playSound(null, pos, SoundEvents.SWEET_BERRY_BUSH_PICK_BERRIES, SoundSource.BLOCKS, 1.0F, 1.0F);
+            level().setBlock(pos, etat.setValue(SweetBerryBushBlock.AGE, 1), 2);
+        } else {
+            for (ItemStack drop : Block.getDrops(etat, monde, pos, null)) {
+                if (bonneNourriture(drop)) cadeaux.addItem(drop);
+                else sac.addItem(drop);
+            }
+            level().destroyBlock(pos, false);
+        }
     }
 
     private class DefendreGoal extends Goal {

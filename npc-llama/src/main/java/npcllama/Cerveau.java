@@ -74,7 +74,8 @@ public final class Cerveau {
         UUID joueur;
         final List<NpcEntity> autresPnj = new ArrayList<>();
         List<String> dites = List.of(); // ses dernières répliques, pour éviter qu'il radote
-        List<String> actionsModele = List.of();
+        List<Actions.Action> actionsModele = List.of();
+        int slotAssigne = 1;
         boolean dejaReessaye;
         String evenement; // ce qui vient de se passer en jeu, s'il réagit à ça
         String memoEvenement;
@@ -259,6 +260,26 @@ public final class Cerveau {
         }
         e.declenchementProgramme = maintenant + delaiAleatoireMillis(0.6, 1.5);
         return true;
+    }
+
+    /** Une phrase qu'elle a décidé de dire elle-même. */
+    static void direDirect(MinecraftServer serveur, NpcEntity pnj, ServerPlayer joueur, String texte) {
+        if (texte.isBlank()) return;
+        texte = Texte.court(texte.trim());
+        String nom = pnj.getName().getString();
+        serveur.getPlayerList().broadcastSystemMessage(Component.literal("<" + nom + "> " + texte), false);
+        long maintenant = System.currentTimeMillis();
+        dernierMessagePnj = maintenant;
+        ajouterSalon(new LigneChat(nom, "", pnj.getUUID(), false, texte, maintenant));
+        if (joueur != null) {
+            DERNIER_INTERLOCUTEUR.put(joueur.getUUID(), pnj.getUUID());
+            HEURE_INTERLOCUTEUR.put(joueur.getUUID(), maintenant);
+        }
+    }
+
+    static boolean estOccupe(UUID id) {
+        Etat e = ETATS.get(id);
+        return e != null && (e.occupe || e.declenchementProgramme > 0);
     }
 
     public static long derniereActivite() {
@@ -482,6 +503,10 @@ public final class Cerveau {
             systeme += "\nTes souvenirs (sers-t'en naturellement quand c'est à propos, sans les réciter) : " + souvenirs;
         }
 
+        if (e.pnj.getPerso().equals("femme")) {
+            systeme += e.pnj.esprit.pourPrompt();
+        }
+
         String transcript = construireTranscript(e, e.debutRequete);
         String consigneFinale;
         if (e.tourArrivee) {
@@ -558,6 +583,17 @@ public final class Cerveau {
                 consigneFinale += "\n(Ce que tu vois près de lui : " + Vie.percevoir(present) + ". N'en parle que si c'est utile.)";
             }
         }
+        if (Conscience.estPnjHyperIntelligent(e.pnj)) {
+            String penseeInterne = Conscience.dernierePenseeTexte(e.pnj);
+            String arrierePensee = ArrierePensee.fluxRecent(12);
+            if (!penseeInterne.isEmpty()) {
+                consigneFinale += "\n(Ta pensée dans ta tête : " + penseeInterne + ")";
+            }
+            if (!arrierePensee.isEmpty()) {
+                consigneFinale += "\n(Ton arrière-pensée réflexe : " + arrierePensee + ")";
+            }
+            consigneFinale += "\n(Règle : le chat est ta bouche ; réponds naturellement en tenant compte de ce qui te passe par la tête.)";
+        }
         consigneFinale += "\n(Ce que tu fais VRAIMENT : " + e.pnj.etat()
                 + ". Ne dis jamais avoir fait autre chose.)";
         e.questionEnvoyee = consigneFinale;
@@ -568,7 +604,15 @@ public final class Cerveau {
         messages.add(new Llama.Message("user", consigneFinale));
 
         long debut = e.debutRequete;
-        Llama.demander(Reglages.config, messages, perso.nom).whenComplete((texte, erreur) -> serveur.execute(() -> {
+        int slotChat = Math.max(1, (Math.abs(e.pnj.getUUID().hashCode()) % 3) + 1);
+        if (slotChat == Reglages.config.slot_conscience) {
+            slotChat = (slotChat % 3) + 1;
+        }
+        e.slotAssigne = slotChat;
+        java.util.concurrent.CompletableFuture<String> appelLlm = Reglages.config.comprehension_llm
+                ? Llama.demanderStructure(Reglages.config, messages, perso.nom, Reglages.config.longueur_max_reponse, 0.72, slotChat)
+                : Llama.demander(Reglages.config, messages, perso.nom);
+        appelLlm.whenComplete((texte, erreur) -> serveur.execute(() -> {
             if (ETATS.get(e.pnj.getUUID()) != e || e.generation != jeton) {
                 return; // Interrompu, oublié ou remplacé par un message plus récent
             }
@@ -596,7 +640,7 @@ public final class Cerveau {
                 e.dejaReessaye = false;
                 return;
             }
-            if (estSilence(texte)) {
+            if (!Reglages.config.comprehension_llm && estSilence(texte)) {
                 NpcLlama.LOG.info("{} choisit de ne rien dire.", perso.nom);
                 if (e.tourAutonome) {
                     messagesSansJoueur++;
@@ -623,9 +667,18 @@ public final class Cerveau {
                 }
                 return;
             }
-            Texte.SortieModele sortie = Texte.extraireActions(texte);
-            String textePropre = sortie.texte();
-            if (textePropre.isEmpty() && sortie.actions().isEmpty()) {
+            Actions.Decision decision = Actions.analyserSortie(texte);
+            String textePropre = Llama.nettoyer(decision.reply(), perso.nom);
+            if (!decision.thought().isBlank() && Conscience.estPnjHyperIntelligent(e.pnj)) {
+                Conscience.noterPensee(e.pnj.getUUID(), decision.thought(), decision.emotion());
+            }
+            if (!decision.emotion().isBlank()) {
+                e.pnj.appliquerEmotionParNom(decision.emotion(), 0.78F);
+            }
+            if (estSilence(textePropre)) {
+                textePropre = "";
+            }
+            if (textePropre.isEmpty() && decision.actions().isEmpty()) {
                 e.evenement = null;
                 e.occupe = false;
                 e.pnj.definirEcriture(false, false);
@@ -649,15 +702,15 @@ public final class Cerveau {
             }
             e.dejaReessaye = false;
             e.reponse = textePropre;
-            e.actionsModele = sortie.actions();
+            e.actionsModele = decision.actions();
             long ecoule = System.currentTimeMillis() - debut;
             long attente;
             if (estSceneActive(System.currentTimeMillis()) || e.tourArrivee) {
                 attente = (long) (100 + Math.random() * 250);
             } else if (e.autresPnj.isEmpty()) {
-                attente = Llama.delaiMillis(Reglages.config, texte, ecoule, Math.random());
+                attente = Llama.delaiMillis(Reglages.config, textePropre, ecoule, Math.random());
             } else {
-                attente = Math.min(Llama.delaiMillis(Reglages.config, texte, ecoule, Math.random()),
+                attente = Math.min(Llama.delaiMillis(Reglages.config, textePropre, ecoule, Math.random()),
                         (long) (150 + Math.random() * 550));
             }
             e.echeance = System.currentTimeMillis() + attente;
@@ -715,6 +768,7 @@ public final class Cerveau {
                 + "[RESTE] (s'arrêter ici), "
                 + "[CONSTRUIRE_BASE] (commencer une base après en avoir parlé au joueur), "
                 + "[STOP] (arrêter ce que tu fais). Ne répète jamais la même séquence à chaque fois."
+                + (Reglages.config.comprehension_llm ? Actions.consigneSchema() : "")
                 + "\nReste bon enfant, rien de sexuel. Si le joueur s'en va, dis au revoir simplement, sans le retenir ni le culpabiliser. "
                 + "S'il a l'air vraiment mal, arrête de jouer au dur : sois gentil et encourage-le à en parler à quelqu'un de confiance. "
                 + "S'il demande sérieusement si tu es une vraie personne, dis-lui honnêtement que tu es un personnage joué par une IA.";
@@ -790,7 +844,7 @@ public final class Cerveau {
                         continue;
                     }
 
-                    String reponsePubliee = e.reponse == null ? "" : e.reponse.trim();
+                    String reponsePubliee = e.reponse == null ? "" : Texte.court(e.reponse.trim());
                     if (!reponsePubliee.isEmpty()) {
                         List<String> morceaux = Texte.decouper(reponsePubliee);
                         serveur.getPlayerList().broadcastSystemMessage(Component.literal("<" + nom + "> " + morceaux.get(0)), false);
@@ -824,20 +878,18 @@ public final class Cerveau {
                         e.pnj.marquerAccueilTermine();
                     }
                     boolean relancer = e.relanceDemandee;
-                    List<String> actionsAExecuter = e.actionsModele;
+                    List<Actions.Action> actionsAExecuter = e.actionsModele;
                     UUID joueurPourAction = e.joueur;
                     e.occupe = false;
                     e.pnj.definirEcriture(false, actionsAExecuter.isEmpty());
                     e.reponse = null;
                     e.actionsModele = List.of();
                     if (!actionsAExecuter.isEmpty()) {
-                        List<String> filtrees = etaitArrivee
-                                ? actionsAExecuter.stream()
-                                        .filter(a -> !a.equals("COUPER_BOIS") && !a.equals("COUPER_BOIS_MAX"))
-                                        .toList()
+                        List<Actions.Action> filtrees = etaitArrivee
+                                ? Actions.filtrerArrivee(actionsAExecuter)
                                 : actionsAExecuter;
                         ServerPlayer spAct = joueurPourAction == null ? null : serveur.getPlayerList().getPlayer(joueurPourAction);
-                        e.pnj.executerActionsModele(spAct, filtrees);
+                        e.pnj.executerActionsStructurees(spAct, filtrees);
                     }
                     e.tourAutonome = false;
                     e.tourArrivee = false;
@@ -979,6 +1031,14 @@ public final class Cerveau {
             }
         });
 
+        // Arrière-pensée haute fréquence (micro-modèle port 8081) : 1er PNJ uniquement
+        if (serveur.getTickCount() % 5 == 0) {
+            Conscience.tickRapide(serveur);
+        }
+        // Pensée continue courte (modèle principal port 8080) : 1er PNJ uniquement
+        if (serveur.getTickCount() % 20 == 0) {
+            Conscience.tick(serveur, requetesEnCours());
+        }
         // Quand tout est calme, on met à jour les carnets de souvenirs
         if (serveur.getTickCount() % 40 == 0 && requetesEnCours() == 0 && maintenant - derniereActivite() > 6_000L) {
             Carnet.resumerSiUtile(serveur);
@@ -1369,6 +1429,7 @@ public final class Cerveau {
         if (e != null) {
             e.generation++;
         }
+        Conscience.notifierRetrait(id);
         SALON.removeIf(l -> id.equals(l.idEntite));
         SUITES.removeIf(x -> id.equals(x.pnj()));
         if (id.equals(dernierAuteurPnj)) {
@@ -1382,7 +1443,14 @@ public final class Cerveau {
     public static void oublier(MinecraftServer serveur, NpcEntity pnj) {
         Path memoire = fichier(serveur, pnj);
         retirer(pnj);
+        Conscience.oublier(pnj.getUUID());
         Carnet.oublier(serveur, cle(pnj));
+        pnj.esprit.oublier();
+        try {
+            Files.deleteIfExists(Esprit.fichier(serveur, cle(pnj)));
+        } catch (IOException ex) {
+            NpcLlama.LOG.warn("Mémoire non effacée", ex);
+        }
         try {
             Files.deleteIfExists(memoire);
         } catch (IOException ex) {
@@ -1403,6 +1471,7 @@ public final class Cerveau {
         finSceneActive = 0;
         toursSceneRestants = 0;
         SUITES.clear();
+        Conscience.vider();
         Carnet.vider();
         Vie.vider();
     }

@@ -1,0 +1,209 @@
+---- Minecraft Crash Report ----
+// You're mean.
+
+Time: 2026-12-27 18:07:17
+Description: Ticking entity
+
+java.lang.NullPointerException: Cannot invoke "net.minecraft.core.Vec3i.getX()" because "vec3i" is null
+	at knot//net.minecraft.world.phys.Vec3.atLowerCornerWithOffset(Vec3.java:38)
+	at knot//net.minecraft.world.phys.Vec3.atCenterOf(Vec3.java:42)
+	at knot//npcllama.NpcEntity$GuiderJoueurGoal.tick(NpcEntity.java:2756)
+	at knot//net.minecraft.world.entity.ai.goal.WrappedGoal.tick(WrappedGoal.java:65)
+	at knot//net.minecraft.world.entity.ai.goal.GoalSelector.tickRunningGoals(GoalSelector.java:112)
+	at knot//net.minecraft.world.entity.Mob.serverAiStep(Mob.java:802)
+	at knot//net.minecraft.world.entity.LivingEntity.aiStep(LivingEntity.java:2778)
+	at knot//net.minecraft.world.entity.Mob.aiStep(Mob.java:572)
+	at knot//net.minecraft.world.entity.LivingEntity.tick(LivingEntity.java:2507)
+	at knot//net.minecraft.world.entity.Mob.tick(Mob.java:372)
+	at knot//npcllama.NpcEntity.tick(NpcEntity.java:2505)
+	at knot//net.minecraft.server.level.ServerLevel.tickNonPassenger(ServerLevel.java:770)
+	at knot//net.minecraft.world.level.Level.guardEntityTick(Level.java:498)
+	at knot//net.minecraft.server.level.ServerLevel.method_31420(ServerLevel.java:408)
+	at knot//net.minecraft.world.level.entity.EntityTickList.forEach(EntityTickList.java:54)
+	at knot//net.minecraft.server.level.ServerLevel.tick(ServerLevel.java:372)
+	at knot//net.minecraft.server.MinecraftServer.tickChildren(MinecraftServer.java:1021)
+	at knot//net.minecraft.server.MinecraftServer.tickServer(MinecraftServer.java:912)
+	at knot//net.minecraft.client.server.IntegratedServer.tickServer(IntegratedServer.java:114)
+	at knot//net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:697)
+	at knot//net.minecraft.server.MinecraftServer.method_29739(MinecraftServer.java:281)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+
+A detailed walkthrough of the error, its code path and all known details is as follows:
+---------------------------------------------------------------------------------------
+
+-- Head --
+Thread: Server thread
+Stacktrace:
+	at knot//net.minecraft.world.phys.Vec3.atLowerCornerWithOffset(Vec3.java:38)
+	at knot//net.minecraft.world.phys.Vec3.atCenterOf(Vec3.java:42)
+	at knot//npcllama.NpcEntity$GuiderJoueurGoal.tick(NpcEntity.java:2756)
+	at knot//net.minecraft.world.entity.ai.goal.WrappedGoal.tick(WrappedGoal.java:65)
+	at knot//net.minecraft.world.entity.ai.goal.GoalSelector.tickRunningGoals(GoalSelector.java:112)
+	at knot//net.minecraft.world.entity.Mob.serverAiStep(Mob.java:802)
+	at knot//net.minecraft.world.entity.LivingEntity.aiStep(LivingEntity.java:2778)
+	at knot//net.minecraft.world.entity.Mob.aiStep(Mob.java:572)
+	at knot//net.minecraft.world.entity.LivingEntity.tick(LivingEntity.java:2507)
+	at knot//net.minecraft.world.entity.Mob.tick(Mob.java:372)
+	at knot//npcllama.NpcEntity.tick(NpcEntity.java:2505)
+	at knot//net.minecraft.server.level.ServerLevel.tickNonPassenger(ServerLevel.java:770)
+	at knot//net.minecraft.world.level.Level.guardEntityTick(Level.java:498)
+	at knot//net.minecraft.server.level.ServerLevel.method_31420(ServerLevel.java:408)
+	at knot//net.minecraft.world.level.entity.EntityTickList.forEach(EntityTickList.java:54)
+
+-- Entity being ticked --
+Details:
+	Entity Type: npcllama:pnj (npcllama.NpcEntity)
+	Entity ID: 331
+	Entity Name: Femme
+	Entity's Exact location: -78.93, 64.00, 120.90
+	Entity's Block location: World: (-79,64,120), Section: (at 1,0,8 in -5,4,7; chunk contains blocks -80,-64,112 to -65,319,127), Region: (-1,0; contains chunks -32,0 to -1,31, blocks -512,-64,0 to -1,319,511)
+	Entity's Momentum: 0.05, -0.08, 0.04
+	Entity's Passengers: []
+	Entity's Vehicle: null
+Stacktrace:
+	at knot//net.minecraft.world.level.Level.guardEntityTick(Level.java:498)
+	at knot//net.minecraft.server.level.ServerLevel.method_31420(ServerLevel.java:408)
+	at knot//net.minecraft.world.level.entity.EntityTickList.forEach(EntityTickList.java:54)
+	at knot//net.minecraft.server.level.ServerLevel.tick(ServerLevel.java:372)
+	at knot//net.minecraft.server.MinecraftServer.tickChildren(MinecraftServer.java:1021)
+	at knot//net.minecraft.server.MinecraftServer.tickServer(MinecraftServer.java:912)
+	at knot//net.minecraft.client.server.IntegratedServer.tickServer(IntegratedServer.java:114)
+	at knot//net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:697)
+	at knot//net.minecraft.server.MinecraftServer.method_29739(MinecraftServer.java:281)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+-- Affected level --
+Details:
+	All players: 1 total; [ServerPlayer['Player644'/58, l='ServerLevel[New World]', x=-81.96, y=64.00, z=122.10]]
+	Chunk stats: 2601
+	Level dimension: minecraft:overworld
+	Level spawn location: World: (-64,67,128), Section: (at 0,3,0 in -4,4,8; chunk contains blocks -64,-64,128 to -49,319,143), Region: (-1,0; contains chunks -32,0 to -1,31, blocks -512,-64,0 to -1,319,511)
+	Level time: 2250 game time, 2250 day time
+	Level name: New World
+	Level game mode: Game mode: creative (ID 1). Hardcore: false. Commands: true
+	Level weather: Rain time: 130235 (now: false), thunder time: 80114 (now: false)
+	Known server brands: fabric
+	Removed feature flags: 
+	Level was modded: true
+	Level storage version: 0x04ABD - Anvil
+	Loaded entity count: 246
+Stacktrace:
+	at knot//net.minecraft.server.level.ServerLevel.fillReportDetails(ServerLevel.java:1693)
+	at knot//net.minecraft.server.MinecraftServer.tickChildren(MinecraftServer.java:1024)
+	at knot//net.minecraft.server.MinecraftServer.tickServer(MinecraftServer.java:912)
+	at knot//net.minecraft.client.server.IntegratedServer.tickServer(IntegratedServer.java:114)
+	at knot//net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:697)
+	at knot//net.minecraft.server.MinecraftServer.method_29739(MinecraftServer.java:281)
+	at java.base/java.lang.Thread.run(Thread.java:1474)
+
+-- System Details --
+Details:
+	Minecraft Version: 1.21.1
+	Minecraft Version ID: 1.21.1
+	Operating System: Windows 11 (amd64) version 10.0
+	Java Version: 25.0.5, Eclipse Adoptium
+	Java VM Version: OpenJDK 64-Bit Server VM (mixed mode, sharing), Eclipse Adoptium
+	Memory: 331714280 bytes (316 MiB) / 1270874112 bytes (1212 MiB) up to 4234149888 bytes (4038 MiB)
+	CPUs: 20
+	Processor Vendor: GenuineIntel
+	Processor Name: 12th Gen Intel(R) Core(TM) i7-12700K
+	Identifier: Intel64 Family 6 Model 151 Stepping 2
+	Microarchitecture: Alder Lake
+	Frequency (GHz): 3.61
+	Number of physical packages: 1
+	Number of physical CPUs: 12
+	Number of logical CPUs: 20
+	Graphics card #0 name: Intel(R) UHD Graphics 770
+	Graphics card #0 vendor: Intel Corporation
+	Graphics card #0 VRAM (MiB): 2048.00
+	Graphics card #0 deviceId: VideoController1
+	Graphics card #0 versionInfo: 32.0.101.7088
+	Graphics card #1 name: NVIDIA GeForce RTX 3050
+	Graphics card #1 vendor: NVIDIA
+	Graphics card #1 VRAM (MiB): 8192.00
+	Graphics card #1 deviceId: VideoController2
+	Graphics card #1 versionInfo: 32.0.16.2124
+	Memory slot #0 capacity (MiB): 8192.00
+	Memory slot #0 clockSpeed (GHz): 2.67
+	Memory slot #0 type: DDR4
+	Memory slot #1 capacity (MiB): 8192.00
+	Memory slot #1 clockSpeed (GHz): 2.67
+	Memory slot #1 type: DDR4
+	Virtual memory max (MiB): 36002.22
+	Virtual memory used (MiB): 29856.64
+	Swap memory total (MiB): 19853.51
+	Swap memory used (MiB): 2702.67
+	Space in storage for jna.tmpdir (MiB): <path not set>
+	Space in storage for org.lwjgl.system.SharedLibraryExtractPath (MiB): <path not set>
+	Space in storage for io.netty.native.workdir (MiB): <path not set>
+	Space in storage for java.io.tmpdir (MiB): available: 624978.50, total: 975606.00
+	Space in storage for workdir (MiB): available: 624978.50, total: 975606.00
+	JVM Flags: 1 total; -XX:StackShadowPages=32
+	Fabric Mods: 
+		fabric-api: Fabric API 0.116.19+1.21.1
+		fabric-api-base: Fabric API Base 0.4.42+6573ed8c19
+		fabric-api-lookup-api-v1: Fabric API Lookup API (v1) 1.6.72+7b3d111d19
+		fabric-biome-api-v1: Fabric Biome API (v1) 13.0.31+d527f9fd19
+		fabric-block-api-v1: Fabric Block API (v1) 1.1.0+0bc3503219
+		fabric-block-view-api-v2: Fabric BlockView API (v2) 1.0.11+ebb2264e19
+		fabric-blockrenderlayer-v1: Fabric BlockRenderLayer Registration (v1) 1.1.52+0af3f5a719
+		fabric-client-tags-api-v1: Fabric Client Tags 1.2.1+1eb36c0719
+		fabric-command-api-v1: Fabric Command API (v1) 1.2.49+f71b366f19
+		fabric-command-api-v2: Fabric Command API (v2) 2.2.28+6ced4dd919
+		fabric-commands-v0: Fabric Commands (v0) 0.2.66+df3654b319
+		fabric-content-registries-v0: Fabric Content Registries (v0) 8.0.20+b559734419
+		fabric-convention-tags-v1: Fabric Convention Tags 2.1.7+7f945d5b19
+		fabric-convention-tags-v2: Fabric Convention Tags (v2) 2.12.0+c3656daa19
+		fabric-crash-report-info-v1: Fabric Crash Report Info (v1) 0.2.29+0af3f5a719
+		fabric-data-attachment-api-v1: Fabric Data Attachment API (v1) 1.4.8+5b36e0f719
+		fabric-data-generation-api-v1: Fabric Data Generation API (v1) 20.3.2+7439032a19
+		fabric-dimensions-v1: Fabric Dimensions API (v1) 4.0.1+65213ef819
+		fabric-entity-events-v1: Fabric Entity Events (v1) 1.8.0+2b27e0a419
+		fabric-events-interaction-v0: Fabric Events Interaction (v0) 0.7.14+ba9dae0619
+		fabric-game-rule-api-v1: Fabric Game Rule API (v1) 1.0.53+6ced4dd919
+		fabric-gametest-api-v1: Fabric Game Test API (v1) 2.0.6+6fc22b9919
+		fabric-item-api-v1: Fabric Item API (v1) 11.3.1+467044f319
+		fabric-item-group-api-v1: Fabric Item Group API (v1) 4.1.8+def88e3a19
+		fabric-key-binding-api-v1: Fabric Key Binding API (v1) 1.0.47+0af3f5a719
+		fabric-keybindings-v0: Fabric Key Bindings (v0) 0.2.45+df3654b319
+		fabric-lifecycle-events-v1: Fabric Lifecycle Events (v1) 2.6.0+0865547519
+		fabric-loot-api-v2: Fabric Loot API (v2) 3.0.16+3f89f5a519
+		fabric-loot-api-v3: Fabric Loot API (v3) 1.0.4+3f89f5a519
+		fabric-message-api-v1: Fabric Message API (v1) 6.0.14+8aaf3aca19
+		fabric-model-loading-api-v1: Fabric Model Loading API (v1) 2.1.0+b4d813fc19
+		fabric-networking-api-v1: Fabric Networking API (v1) 4.3.1+d30f6a7919
+		fabric-object-builder-api-v1: Fabric Object Builder API (v1) 15.2.2+40875a9319
+		fabric-particles-v1: Fabric Particles (v1) 4.0.2+6573ed8c19
+		fabric-recipe-api-v1: Fabric Recipe API (v1) 5.0.16+2475392c19
+		fabric-registry-sync-v0: Fabric Registry Sync (v0) 5.3.2+e3eddc2119
+		fabric-renderer-api-v1: Fabric Renderer API (v1) 3.4.1+b4d813fc19
+		fabric-renderer-indigo: Fabric Renderer - Indigo 1.7.1+c705a49c19
+		fabric-renderer-registries-v1: Fabric Renderer Registries (v1) 3.2.71+df3654b319
+		fabric-rendering-data-attachment-v1: Fabric Rendering Data Attachment (v1) 0.3.49+73761d2e19
+		fabric-rendering-fluids-v1: Fabric Rendering Fluids (v1) 3.1.6+1daea21519
+		fabric-rendering-v0: Fabric Rendering (v0) 1.1.74+df3654b319
+		fabric-rendering-v1: Fabric Rendering (v1) 5.2.1+f44c2eea19
+		fabric-resource-conditions-api-v1: Fabric Resource Conditions API (v1) 4.4.0+7439032a19
+		fabric-resource-loader-v0: Fabric Resource Loader (v0) 1.3.2+c57a902519
+		fabric-screen-api-v1: Fabric Screen API (v1) 2.0.26+639b4c0719
+		fabric-screen-handler-api-v1: Fabric Screen Handler API (v1) 1.3.91+b559734419
+		fabric-sound-api-v1: Fabric Sound API (v1) 1.0.23+6573ed8c19
+		fabric-tag-api-v1: Fabric Tag API (v1) 1.3.1+1eb36c0719
+		fabric-transfer-api-v1: Fabric Transfer API (v1) 5.4.5+9eaf054019
+		fabric-transitive-access-wideners-v1: Fabric Transitive Access Wideners (v1) 6.2.0+45b9699719
+		fabricloader: Fabric Loader 0.20.1
+		java: OpenJDK 64-Bit Server VM 25
+		minecraft: Minecraft 1.21.1
+		mixinextras: MixinExtras 0.5.5
+		npcllama: PNJ LLAMA 1.4.0
+	Server Running: true
+	Player Count: 1 / 8; [ServerPlayer['Player644'/58, l='ServerLevel[New World]', x=-81.96, y=64.00, z=122.10]]
+	Active Data Packs: vanilla, fabric, fabric-convention-tags-v2, fabric-gametest-api-v1
+	Available Data Packs: bundle, fabric, fabric-convention-tags-v2, fabric-gametest-api-v1, trade_rebalance, vanilla
+	Enabled Feature Flags: minecraft:vanilla
+	World Generation: Stable
+	World Seed: 2886056604003390616
+	Type: Integrated Server (map_client.txt)
+	Is Modded: Definitely; Client brand changed to 'fabric'; Server brand changed to 'fabric'
+	Launched Version: Fabric

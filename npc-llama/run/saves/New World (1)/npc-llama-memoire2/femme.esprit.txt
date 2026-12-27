@@ -1,0 +1,6 @@
+but	Trouver du bois près du joueur.
+1798412758823	3	Tu as dit : « Bonjour ! Tu peux m'aider ? »
+1798412776573	3	Tu as dit : « Tu as des outils pour couper du bois ? »
+1798412783949	6	Player644 t'a dit : « Je suis de retour ! ça va ? »
+1798412810650	6	Player644 t'a dit : « Tu veux faire quoi ? »
+1798412823928	6	Player644 t'a dit : « ok »

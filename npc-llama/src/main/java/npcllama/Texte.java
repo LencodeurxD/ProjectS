@@ -204,4 +204,12 @@ final class Texte {
         }
         return String.join(", ", noms.subList(0, noms.size() - 1)) + " et " + noms.get(noms.size() - 1) + " tapent...";
     }
+
+    /** Une seule phrase de chat, 90 caractères au plus. */
+    static String court(String t) {
+        String p = t.split("(?<=[.!?…])\\s+(?=\\p{Lu})")[0];
+        if (p.length() <= 90) return p;
+        int coupe = p.lastIndexOf(' ', 88);
+        return p.substring(0, coupe > 0 ? coupe : 88) + "…";
+    }
 }

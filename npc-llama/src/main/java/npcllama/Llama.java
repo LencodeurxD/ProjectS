@@ -13,14 +13,19 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
-/** Parle au serveur llama.cpp (llama-server). */
+/**
+ * Client HTTP multi-modèles llama.cpp :
+ * - Modèle principal (c.adresse, ex: port 8080) : pensées courtes + bouche (chat JSON structuré)
+ * - Micro-modèle réflexes (c.adresse_reflexe, ex: port 8081) : arrière-pensée haute fréquence
+ */
 public final class Llama {
+
     public record Message(String role, String content) { }
 
     private static final Gson GSON = new Gson();
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(Duration.ofSeconds(5))
+            .connectTimeout(Duration.ofSeconds(4))
             .build();
 
     public static CompletableFuture<String> demander(Reglages.Config c, List<Message> messages, String nom) {
@@ -29,12 +34,50 @@ public final class Llama {
 
     public static CompletableFuture<String> demander(Reglages.Config c, List<Message> messages, String nom,
             int jetons, double temperature) {
+        JsonObject corps = construireCorps(c, messages, jetons, temperature, -1, false);
+        return envoyerChat(c.adresse, c.cle_api, corps, Duration.ofSeconds(120)).thenApply(contenu -> {
+            Conscience.marquerModelePret(true);
+            String texte = nettoyer(contenu, nom);
+            if (texte.isEmpty()) {
+                throw new IllegalStateException("réponse vide");
+            }
+            return texte;
+        });
+    }
+
+    /** Requête structurée JSON (tête + bouche) avec réutilisation du KV-cache et slot dédié. */
+    public static CompletableFuture<String> demanderStructure(Reglages.Config c, List<Message> messages,
+            String nom, int jetons, double temperature, int idSlot) {
+        JsonObject corps = construireCorps(c, messages, jetons, temperature, idSlot, c.parser_json_strict);
+        return envoyerChat(c.adresse, c.cle_api, corps, Duration.ofSeconds(120)).thenApply(contenu -> {
+            Conscience.marquerModelePret(true);
+            String brut = contenu == null ? "" : contenu.trim();
+            if (brut.isEmpty()) {
+                throw new IllegalStateException("réponse vide");
+            }
+            return brut.replace("§", "").trim();
+        });
+    }
+
+    /**
+     * Requête ultra-légère vers le MICRO-modèle des réflexes (arrière-pensée, ex: port 8081).
+     * Timeout court (900 ms) pour ne jamais bloquer ni accumuler de retard.
+     */
+    public static CompletableFuture<String> demanderMicro(Reglages.Config c, List<Message> messages,
+            int jetons, double temperature) {
         JsonObject corps = new JsonObject();
         corps.add("messages", GSON.toJsonTree(messages));
         corps.addProperty("max_tokens", jetons);
         corps.addProperty("temperature", temperature);
-        corps.add("chat_template_kwargs", GSON.toJsonTree(Map.of("enable_thinking", c.reflexion)));
+        corps.addProperty("cache_prompt", true);
+        corps.addProperty("id_slot", 0);
+        return envoyerChat(c.adresse_reflexe, c.cle_api_reflexe, corps, Duration.ofMillis(900))
+                .thenApply(contenu -> contenu == null ? "" : contenu.trim());
+    }
 
+    /** Pensée de fond : annuler le résultat coupe la connexion, et le modèle s'arrête. */
+    static CompletableFuture<HttpResponse<String>> penser(Reglages.Config c, List<Message> messages, int jetons) {
+        JsonObject corps = construireCorps(c, messages, jetons, 0.85, c.slot_conscience, false);
         HttpRequest.Builder requete = HttpRequest.newBuilder(URI.create(c.adresse + "/v1/chat/completions"))
                 .timeout(Duration.ofSeconds(120))
                 .header("Content-Type", "application/json")
@@ -42,48 +85,114 @@ public final class Llama {
         if (c.cle_api != null && !c.cle_api.isBlank()) {
             requete.header("Authorization", "Bearer " + c.cle_api);
         }
+        return HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
 
+    static String contenu(HttpResponse<String> r) {
+        if (r.statusCode() != 200) throw new IllegalStateException("HTTP " + r.statusCode() + " " + r.body());
+        return JsonParser.parseString(r.body()).getAsJsonObject().getAsJsonArray("choices").get(0).getAsJsonObject()
+                .getAsJsonObject("message").get("content").getAsString();
+    }
+
+    private static JsonObject construireCorps(Reglages.Config c, List<Message> messages,
+            int jetons, double temperature, int idSlot, boolean schemaJson) {
+        JsonObject corps = new JsonObject();
+        corps.add("messages", GSON.toJsonTree(messages));
+        corps.addProperty("max_tokens", jetons);
+        corps.addProperty("temperature", temperature);
+        corps.addProperty("cache_prompt", c.cache_prompt);
+        if (idSlot >= 0) {
+            corps.addProperty("id_slot", idSlot);
+        }
+        corps.add("chat_template_kwargs", GSON.toJsonTree(Map.of("enable_thinking", c.reflexion)));
+        if (schemaJson) {
+            JsonObject format = new JsonObject();
+            format.addProperty("type", "json_schema");
+            JsonObject jsonSchema = new JsonObject();
+            jsonSchema.addProperty("name", "npc_decision");
+            jsonSchema.addProperty("strict", true);
+            jsonSchema.add("schema", Actions.schemaJsonDecision());
+            format.add("json_schema", jsonSchema);
+            corps.add("response_format", format);
+        }
+        return corps;
+    }
+
+    private static CompletableFuture<String> envoyerChat(String adresse, String cleApi,
+            JsonObject corps, Duration timeout) {
+        HttpRequest.Builder requete = HttpRequest.newBuilder(URI.create(adresse + "/v1/chat/completions"))
+                .timeout(timeout)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(corps.toString(), StandardCharsets.UTF_8));
+        if (cleApi != null && !cleApi.isBlank()) {
+            requete.header("Authorization", "Bearer " + cleApi);
+        }
         return HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
                 .thenApply(r -> {
                     if (r.statusCode() == 503) {
-                        throw new IllegalStateException("le modèle charge encore, réessaie dans quelques secondes");
+                        throw new IllegalStateException("le modèle charge encore");
                     }
                     if (r.statusCode() != 200) {
-                        throw new IllegalStateException("le serveur a répondu " + r.statusCode() + " : " + r.body());
+                        throw new IllegalStateException("HTTP " + r.statusCode());
                     }
                     var contenu = JsonParser.parseString(r.body()).getAsJsonObject()
                             .getAsJsonArray("choices").get(0).getAsJsonObject()
                             .getAsJsonObject("message").get("content");
-                    String texte = contenu == null || contenu.isJsonNull() ? "" : nettoyer(contenu.getAsString(), nom);
-                    if (texte.isEmpty()) {
-                        throw new IllegalStateException("réponse vide");
-                    }
-                    return texte;
+                    return contenu == null || contenu.isJsonNull() ? "" : contenu.getAsString();
                 });
     }
 
-    /** Envoie une requête d'un seul jeton : le modèle se charge en mémoire et met le début en cache. */
-    public static void chauffer(Reglages.Config c, List<Message> messages) {
-        JsonObject corps = new JsonObject();
-        corps.add("messages", GSON.toJsonTree(messages));
-        corps.addProperty("max_tokens", 1);
-        corps.add("chat_template_kwargs", GSON.toJsonTree(Map.of("enable_thinking", c.reflexion)));
+    /** Vérifie /health sur le modèle principal. */
+    public static CompletableFuture<Boolean> pingSante(Reglages.Config c) {
+        return pingUrl(c.adresse, c.cle_api);
+    }
 
+    /** Vérifie /health sur le micro-modèle réflexes. */
+    public static CompletableFuture<Boolean> pingSanteReflexe(Reglages.Config c) {
+        if (c.adresse_reflexe == null || c.adresse_reflexe.isBlank()) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return pingUrl(c.adresse_reflexe, c.cle_api_reflexe);
+    }
+
+    private static CompletableFuture<Boolean> pingUrl(String adresse, String cleApi) {
+        HttpRequest.Builder requete = HttpRequest.newBuilder(URI.create(adresse + "/health"))
+                .timeout(Duration.ofSeconds(3))
+                .GET();
+        if (cleApi != null && !cleApi.isBlank()) {
+            requete.header("Authorization", "Bearer " + cleApi);
+        }
+        return HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.discarding())
+                .thenApply(r -> r.statusCode() == 200)
+                .exceptionally(e -> false);
+    }
+
+    public static void chauffer(Reglages.Config c, List<Message> messages) {
+        chaufferSlot(c, -1, messages);
+    }
+
+    public static void chaufferSlot(Reglages.Config c, int idSlot, List<Message> messages) {
+        JsonObject corps = construireCorps(c, messages, 1, 0.0, idSlot, false);
         HttpRequest.Builder requete = HttpRequest.newBuilder(URI.create(c.adresse + "/v1/chat/completions"))
-                .timeout(Duration.ofSeconds(120))
+                .timeout(Duration.ofSeconds(60))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(corps.toString(), StandardCharsets.UTF_8));
         if (c.cle_api != null && !c.cle_api.isBlank()) {
             requete.header("Authorization", "Bearer " + c.cle_api);
         }
-        HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.discarding()).exceptionally(e -> null);
+        HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.discarding())
+                .thenAccept(r -> {
+                    if (r.statusCode() == 200) {
+                        Conscience.marquerModelePret(true);
+                    }
+                })
+                .exceptionally(e -> null);
     }
 
     static String nettoyer(String texte, String nom) {
         String t = texte.replaceAll("(?s)<think>.*?</think>", " ").replaceAll("\\s+", " ").trim();
         t = t.replaceFirst("(?iu)^" + java.util.regex.Pattern.quote(nom) + "\\s*:\\s*", "");
         t = t.replaceFirst("(?iu)^<\\s*" + java.util.regex.Pattern.quote(nom) + "\\s*>\\s*", "");
-        // Descriptions d'action au début ou à la fin (*sourit*) et guillemets autour de toute la réplique
         t = t.replaceAll("^\\*[^*]+\\*\\s*|\\s*\\*[^*]+\\*$", "").trim();
         if (t.length() > 1 && (t.startsWith("\"") && t.endsWith("\"") || t.startsWith("«") && t.endsWith("»"))) {
             String dedans = t.substring(1, t.length() - 1);
@@ -91,11 +200,9 @@ public final class Llama {
                 t = dedans.trim();
             }
         }
-        // Les caractères de code couleur et de contrôle n'ont rien à faire dans le chat
         return t.replace("§", "").trim();
     }
 
-    /** Temps qu'il reste à attendre pour que le PNJ ait l'air d'avoir tapé le message. */
     public static long delaiMillis(Reglages.Config c, String texte, long dejaEcoule, double hasard) {
         double total = 300 + texte.length() / Math.max(1, c.vitesse_ecriture) * 1000;
         total *= 0.85 + hasard * 0.3;

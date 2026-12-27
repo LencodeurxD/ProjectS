@@ -1,12 +1,3 @@
-/pnj creer luna
-/pnj creer kim
-/pnj creer gojo
-/pnj retirer gojo
-/pnj creer gojo
-/pnj creer arianne
-/pnj creer sukuna
-/pnj creer makima
-/pnj creer gojo
 /pnj creer sukuna
 /pnj creer gojo
 /pnj creer sukuna
@@ -47,4 +38,13 @@
 /pnj creer sukuna
 /pnj creer femme
 /tp @e[name=Femme] Player405
+/pnj creer femme
+/pnj creer sukuna
+/pnj creer femme
+/pnj creer goji
+/pnj creer gojo
+/pnj creer sukuna
+/pnj creer femme
+/kill aaf9a629-00f7-4d22-ae7c-0ecec5183aea
+/pnj oublier femme
 /pnj creer femme

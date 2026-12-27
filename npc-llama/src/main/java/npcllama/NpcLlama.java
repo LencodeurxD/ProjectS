@@ -25,7 +25,6 @@ import org.slf4j.LoggerFactory;
 public class NpcLlama implements ModInitializer {
     public static final String ID = "npcllama";
     public static final Logger LOG = LoggerFactory.getLogger(ID);
-
     public static final EntityType<NpcEntity> PNJ = Registry.register(
             BuiltInRegistries.ENTITY_TYPE,
             ResourceLocation.fromNamespaceAndPath(ID, "pnj"),
@@ -42,6 +41,7 @@ public class NpcLlama implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(Cerveau::tick);
         Vie.enregistrer();
         ServerLifecycleEvents.SERVER_STOPPED.register(serveur -> Cerveau.vider());
+        Runtime.getRuntime().addShutdownHook(new Thread(Moteur::arreterSiConfigure, "npcllama-arret"));
         ServerMessageEvents.CHAT_MESSAGE.register((message, joueur, params) -> ecouter(joueur, message.signedContent()));
     }
 
@@ -56,9 +56,10 @@ public class NpcLlama implements ModInitializer {
     }
 
     /**
-     * Envoie le message dans le salon commun en temps réel :
-     * - Tous les PNJ nommés répondent en parallèle sans attendre les autres.
-     * - Même sans nommer personne, si d'autres PNJ sont proches, ils entendent et peuvent parler en même temps.
+     * Route le message vers le salon commun sans empiler de regex d'ordres :
+     * - Seul l'arrêt d'urgence (« stop ») reste instantané pour la réactivité.
+     * - Toute la compréhension réelle (faim, nourriture, ressources, combat, suivi, guidage, cadeaux...)
+     *   est déléguée au modèle via Cerveau + Actions (JSON structuré).
      */
     private static void ecouter(ServerPlayer joueur, String texte) {
         double d = Reglages.config.distance_ecoute;
@@ -67,7 +68,7 @@ public class NpcLlama implements ModInitializer {
             tous.addAll(joueur.serverLevel().getEntitiesOfClass(NpcEntity.class,
                     joueur.getBoundingBox().inflate(128), NpcEntity::isAlive));
         }
-        // Discussion globale comme un joueur : tout PNJ nommé entend partout dans le monde (toute dimension) !
+
         List<NpcEntity> nommes = tous.stream()
                 .filter(n -> nomme(texte, n.getName().getString()))
                 .sorted(Comparator.comparingDouble(n -> n.level() == joueur.level() ? n.distanceToSqr(joueur) : Double.MAX_VALUE))
@@ -75,7 +76,7 @@ public class NpcLlama implements ModInitializer {
         List<NpcEntity> proches = tous.stream()
                 .filter(n -> n.level() == joueur.level() && n.distanceToSqr(joueur) <= d * d)
                 .toList();
-        // S'il n'y a qu'un seul PNJ vivant dans le monde, il lit le chat global où qu'il soit
+
         if (proches.isEmpty() && nommes.isEmpty()) {
             if (tous.size() == 1) {
                 proches = tous;
@@ -83,8 +84,7 @@ public class NpcLlama implements ModInitializer {
                 return;
             }
         }
-        // Ignore un fragment de ponctuation isolé ("?", "!", "...") envoyé juste après un vrai message (< 5 s)
-        // pour éviter d'écraser ou relancer inutilement une réponse déjà en cours.
+
         if (Cerveau.absorberFragmentPonctuation(joueur.getUUID(), texte)) {
             return;
         }
@@ -93,8 +93,6 @@ public class NpcLlama implements ModInitializer {
         if (!nommes.isEmpty()) {
             auditeurs.addAll(nommes);
         } else {
-            // Priorité : regard très direct (~14° pour ne pas se tromper en groupe serré)
-            // -> dernier interlocuteur très récent (12 s) -> plus proche
             NpcEntity principal = trouverParRegard(joueur, proches, 0.97);
             if (principal == null) {
                 java.util.UUID dernierId = Cerveau.dernierInterlocuteurPour(joueur.getUUID(), 12_000L);
@@ -127,7 +125,6 @@ public class NpcLlama implements ModInitializer {
             }
         }
 
-        // Ajoute jusqu'à 2 autres PNJ proches dans le salon pour qu'ils puissent réagir/couper en parallèle
         double dp = Reglages.config.distance_entre_pnj;
         if (Reglages.config.discussion_entre_pnj && !auditeurs.isEmpty()) {
             List<NpcEntity> tries = proches.stream()
@@ -152,42 +149,17 @@ public class NpcLlama implements ModInitializer {
                 : List.of(auditeurs.get(0));
 
         Vie.joueurAParle(joueur);
-        // Des gestes et des ordres en langage normal : « suis-moi », « reste ici »
-        int ordre = Texte.ordre(texte);
+
         List<NpcEntity> concernes = Texte.parleAuGroupe(texte) ? auditeurs : ciblesDirectes;
-        boolean stop = Texte.stop(texte);
-        boolean attaque = Texte.attaque(texte);
-        boolean mine = Texte.mineTerre(texte);
-        boolean mineBois = Texte.mineBois(texte);
-        boolean mineMax = Texte.mineMaximum(texte);
-        boolean rends = Texte.rends(texte);
-        boolean rappelle = Texte.rappelle(texte);
-        boolean demande = stop || ordre != 0 || attaque || mine || mineBois || mineMax || rends || rappelle;
+        boolean stopUrgent = Texte.stop(texte);
         for (NpcEntity n : concernes) {
             n.marquerAccueilTermine();
             n.noterPreferenceJoueur(texte);
-            if (demande && n.obeit(joueur, texte, ordre, attaque, rends)) {
-                if (stop || ordre != 0) {
-                    n.abandonner();
-                }
-                if (ordre > 0) {
-                    n.suivre(joueur.getUUID());
-                } else if (ordre < 0) {
-                    n.rester();
-                } else if (rappelle && !stop && !attaque && !mine && !mineBois && !rends) {
-                    n.rejoindre(joueur);
-                }
-                if (attaque) {
-                    n.attaquer(joueur, texte);
-                } else if (mineBois) {
-                    n.couperBois(joueur, mineMax);
-                } else if (mine) {
-                    n.miner(joueur, mineMax);
-                } else if (mineMax) {
-                    n.continuerTacheMax(joueur);
-                } else if (rends) {
-                    n.rendre(joueur, texte);
-                }
+            if (n.getPerso().equals("femme")) n.esprit.entendu(joueur, texte);
+            // Coupe-circuit immédiat uniquement pour STOP (sécurité).
+            // Toutes les autres intentions passent directement par le LLM via Actions.java.
+            if (stopUrgent && n.obeit(joueur, texte, 0, false, false)) {
+                n.abandonner();
             }
             if (Texte.salue(texte)) {
                 n.faire(NpcEntity.Geste.SALUER);
