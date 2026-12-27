@@ -80,6 +80,11 @@ final class Texte {
         return 0;
     }
 
+    /** Rappel ponctuel sans laisse permanente : « reviens », « rejoins-moi », « tu t'éloignes ». */
+    static boolean rappelle(String t) {
+        return contient(t, "\\b(reviens|revenez|rejoins?[- ]moi|rejoignez[- ]moi|viens vers moi|viens pr[èe]s de moi|tu t['’][ée]loign|tu pars|arr[êe]te de partir|sort[s]? de l['’]eau|dans l['’]oc[ée]an)\\b");
+    }
+
     /** « arrête », « laisse tomber » : on abandonne la tâche en cours. */
     static boolean stop(String t) {
         return contient(t, "\\b(arr[êe]te[zr]?|stop|laisse[zr]? (tomber|[çc]a|faire)|oublie[zr]? [çc]a)\\b");
@@ -97,12 +102,64 @@ final class Texte {
                 || contient(t, "\\b(tu peux|peux[- ]tu|tu veux|va|vas) (tuer|attaquer|taper|buter)" + cible);
     }
 
+    /** Réponse du modèle nettoyée de ses balises d'action internes invisibles ([SAUTILLE], [COUPER_BOIS], etc.). */
+    record SortieModele(String texte, List<String> actions) { }
+
+    private static final java.util.regex.Pattern BALISE_ACTION =
+            java.util.regex.Pattern.compile("\\[([A-Z_]{3,24})\\]");
+
+    private static final java.util.Set<String> ACTIONS_CONNUES = java.util.Set.of(
+            "REGARDE_AUTOUR", "SAUTILLE", "SNEAK_APPROCHE", "SALUT",
+            "COUPER_BOIS", "COUPER_BOIS_MAX", "STOP",
+            "VIENS", "RESTE", "CONSTRUIRE_BASE"
+    );
+
+    static SortieModele extraireActions(String brut) {
+        if (brut == null || brut.isBlank()) {
+            return new SortieModele("", List.of());
+        }
+        List<String> actions = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = BALISE_ACTION.matcher(brut);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String tag = m.group(1);
+            if (ACTIONS_CONNUES.contains(tag)) {
+                if (!actions.contains(tag)) {
+                    actions.add(tag);
+                }
+                m.appendReplacement(sb, "");
+            } else {
+                m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(m.group(0)));
+            }
+        }
+        m.appendTail(sb);
+        String propre = sb.toString().replaceAll("\\s{2,}", " ").trim();
+        return new SortieModele(propre, List.copyOf(actions));
+    }
+
     /** « mine de la terre », « va chercher de la terre », « tu peux miner de la terre ? ». */
     static boolean mineTerre(String t) {
         if (contient(t, "\\b(mine[zr]?|creuse[zr]?) pas\\b|\\barr[êe]te[zr]? de (miner|creuser)")) {
             return false;
         }
         return contient(t, "\\b(mine[zrs]?|creuse[zrs]?|ramasse[zr]?|va chercher|allez chercher)\\b[^.!?]{0,20}\\b(terre|dirt)\\b");
+    }
+
+    /** « tu peux miner du bois », « coupe des arbres », « va chercher du bois ». */
+    static boolean mineBois(String t) {
+        if (contient(t, "\\b(mine[zr]?|coupe[zr]?|casse[zr]?|va chercher) pas\\b|\\barr[êe]te[zr]? de (miner|couper)")) {
+            return false;
+        }
+        return contient(t, "\\b(mine[zrs]?|coupe[zrs]?|casse[zrs]?|prends?|ramasse[zr]?|va chercher|allez chercher|r[ée]colte[zr]?|b[ûu]che[zr]?)\\b[^.!?]{0,25}\\b(bois|arbre[s]?|b[ûu]che[s]?|tronc[s]?|log[s]?)\\b");
+    }
+
+    /** « mine en le plus possible », « autant que tu peux », « un max », « continue ». */
+    static boolean mineMaximum(String t) {
+        if (contient(t, "\\barr[êe]te[zr]?\\b|\\bstop\\b")) {
+            return false;
+        }
+        return contient(t, "\\b(le plus possible|autant que tu peux|un max|au max|maximum|plein de|sans t['’]arr[êe]ter|en continu|jusqu['’][àa] (ce que )?(ton sac|l['’]inventaire) soit plein)\\b")
+                || contient(t, "^\\W*(mine[zr]?|coupe[zr]?)[- ]?(en|les)?\\s+(le plus possible|un max|plein|tout)\\W*$");
     }
 
     /** « rends-moi mes diamants », « donne-moi la terre ». */

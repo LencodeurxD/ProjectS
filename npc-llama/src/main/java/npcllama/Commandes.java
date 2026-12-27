@@ -28,6 +28,16 @@ public final class Commandes {
                 .then(avecNom("suivre", c -> agir(c, (pnj, j) -> pnj.suivre(j.getUUID()))))
                 .then(avecNom("rester", c -> agir(c, (pnj, j) -> pnj.rester())))
                 .then(avecNom("oublier", c -> agir(c, (pnj, j) -> Cerveau.oublier(j.server, pnj))))
+                .then(avecNom("ou", c -> agir(c, (pnj, j) -> j.sendSystemMessage(Component.literal(pnj.resumeOrientationPourCommande(j))))))
+                .then(Commands.literal("loc")
+                        .then(Commands.literal("on").executes(c -> {
+                            Cerveau.locatorBarActif = true;
+                            return dire(c, "Locator Bar activée.");
+                        }))
+                        .then(Commands.literal("off").executes(c -> {
+                            Cerveau.locatorBarActif = false;
+                            return dire(c, "Locator Bar masquée.");
+                        })))
                 .then(Commands.literal("duo")
                         .then(Commands.literal("on").executes(c -> {
                             Reglages.config.discussion_entre_pnj = true;
@@ -147,10 +157,10 @@ public final class Commandes {
             throws CommandSyntaxException {
         ServerPlayer j = c.getSource().getPlayerOrException();
         String nom = StringArgumentType.getString(c, "nom");
-        NpcEntity pnj = j.serverLevel()
-                .getEntitiesOfClass(NpcEntity.class, j.getBoundingBox().inflate(64),
-                        n -> n.getPerso().equalsIgnoreCase(nom) || n.getName().getString().equalsIgnoreCase(nom))
-                .stream().min(Comparator.comparingDouble((NpcEntity n) -> j.distanceToSqr(n))).orElse(null);
+        NpcEntity pnj = Cerveau.tousLesPnj().stream()
+                .filter(n -> n.getPerso().equalsIgnoreCase(nom) || n.getName().getString().equalsIgnoreCase(nom))
+                .min(Comparator.comparingDouble((NpcEntity n) -> n.level() == j.level() ? j.distanceToSqr(n) : Double.MAX_VALUE))
+                .orElse(null);
         if (pnj == null) {
             return echec(c, "Aucun PNJ de ce nom près de toi.");
         }

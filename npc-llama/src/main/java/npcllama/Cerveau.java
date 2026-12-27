@@ -74,6 +74,7 @@ public final class Cerveau {
         UUID joueur;
         final List<NpcEntity> autresPnj = new ArrayList<>();
         List<String> dites = List.of(); // ses dernières répliques, pour éviter qu'il radote
+        List<String> actionsModele = List.of();
         boolean dejaReessaye;
         String evenement; // ce qui vient de se passer en jeu, s'il réagit à ça
         String memoEvenement;
@@ -91,7 +92,9 @@ public final class Cerveau {
     private static final Map<UUID, UUID> DERNIER_INTERLOCUTEUR = new HashMap<>();
     private static final Map<UUID, Long> HEURE_INTERLOCUTEUR = new HashMap<>();
     private static int messagesSansJoueur;
+    private static int evenementsSansReponseJoueur;
     private static long pauseGlobaleJusqua;
+    public static boolean locatorBarActif = true;
     private static long dernierMessageJoueur;
     private static long dernierMessagePnj;
     private static UUID dernierAuteurPnj;
@@ -201,22 +204,46 @@ public final class Cerveau {
         }
     }
 
-    /** Quelque chose vient de se passer (ou un long silence) : ce PNJ a l'occasion d'en parler. */
+    /** Événement non urgent : soumis au frein anti-monologue pour laisser le joueur répondre. */
     public static boolean evenement(MinecraftServer serveur, ServerPlayer joueur, NpcEntity pnj,
             String info, String consigne, boolean peutSeTaire) {
+        return evenement(serveur, joueur, pnj, info, consigne, peutSeTaire, false);
+    }
+
+    /** Événement urgent (ex: joueur frappe le PNJ ou presque mort) : contourne le frein anti-monologue. */
+    public static boolean evenementUrgent(MinecraftServer serveur, ServerPlayer joueur, NpcEntity pnj,
+            String info, String consigne, boolean peutSeTaire) {
+        return evenement(serveur, joueur, pnj, info, consigne, peutSeTaire, true);
+    }
+
+    /** Quelque chose vient de se passer (ou un long silence) : ce PNJ a l'occasion d'en parler, sans faire de monologue. */
+    private static boolean evenement(MinecraftServer serveur, ServerPlayer joueur, NpcEntity pnj,
+            String info, String consigne, boolean peutSeTaire, boolean urgent) {
         long maintenant = System.currentTimeMillis();
-        if (maintenant - dernierMessageJoueur < 4_000L) {
-            return false; // la conversation en cours passe avant
-        }
         if (!ETATS.containsKey(pnj.getUUID())) {
             annoncerArrivee(pnj);
+        }
+        if (info != null) {
+            ajouterSalon(new LigneChat("Info", "", pnj.getUUID(), false, info, maintenant, true));
+        }
+        if (!urgent) {
+            if (maintenant - dernierMessageJoueur < 6_000L) {
+                return false; // laisse la conversation joueur prioritaire
+            }
+            if (evenementsSansReponseJoueur >= 1) {
+                return false; // frein anti-monologue : attends une réponse du joueur avant d'enchaîner
+            }
+            if (dernierMessagePnj > 0 && maintenant - dernierMessagePnj < 45_000L) {
+                return false; // minimum 45 s de répit après son dernier message
+            }
+            if (dernierMessagePnj > dernierMessageJoueur && dernierMessagePnj > 0
+                    && maintenant - dernierMessagePnj < 75_000L) {
+                return false; // elle vient de parler en dernier : laisse le joueur répondre
+            }
         }
         Etat e = obtenirEtat(pnj);
         if (e.occupe || e.declenchementProgramme > 0) {
             return false;
-        }
-        if (info != null) {
-            ajouterSalon(new LigneChat("Info", "", pnj.getUUID(), false, info, maintenant, true));
         }
         double dp = Reglages.config.distance_entre_pnj;
         e.joueur = joueur.getUUID();
@@ -227,12 +254,25 @@ public final class Cerveau {
         e.memoEvenement = info != null ? "[Info] " + info : "(Tu lances la conversation)";
         e.peutSeTaire = peutSeTaire;
         e.tourAutonome = true;
+        if (!urgent) {
+            evenementsSansReponseJoueur++;
+        }
         e.declenchementProgramme = maintenant + delaiAleatoireMillis(0.6, 1.5);
         return true;
     }
 
     public static long derniereActivite() {
         return Math.max(dernierMessageJoueur, dernierMessagePnj);
+    }
+
+    public static List<NpcEntity> tousLesPnj() {
+        List<NpcEntity> liste = new ArrayList<>();
+        for (Etat e : ETATS.values()) {
+            if (e.pnj != null && e.pnj.isAlive()) {
+                liste.add(e.pnj);
+            }
+        }
+        return liste;
     }
 
     /** API historique conservée si appelée par un autre bout du mod. */
@@ -251,6 +291,7 @@ public final class Cerveau {
         long maintenant = System.currentTimeMillis();
         dernierMessageJoueur = maintenant;
         messagesSansJoueur = 0;
+        evenementsSansReponseJoueur = 0;
         pauseGlobaleJusqua = 0;
 
         // Si un PNJ vient juste d'apparaître (ex: /pnj creer ou /summon) avant d'avoir parlé, enregistre son arrivée
@@ -346,7 +387,7 @@ public final class Cerveau {
         e.generation++;
         e.occupe = false;
         if (e.pnj != null) {
-            e.pnj.definirEcriture(false);
+            e.pnj.definirEcriture(false, false);
         }
         e.reponse = null;
         e.relanceDemandee = false;
@@ -385,8 +426,11 @@ public final class Cerveau {
 
         final int jeton = ++e.generation;
         e.occupe = true;
-        e.pnj.definirEcriture(true);
         e.tourAutonome = autonome;
+        // Ne fige PAS le déplacement pendant une pensée autonome en arrière-plan
+        if (!autonome) {
+            e.pnj.definirEcriture(true);
+        }
         e.declenchementProgramme = 0;
         e.relanceDemandee = false;
         e.reponse = null;
@@ -442,9 +486,9 @@ public final class Cerveau {
         String consigneFinale;
         if (e.tourArrivee) {
             e.destinataireReponse = nomJoueur;
-            consigneFinale = "[Info] Tu viens de rejoindre la partie Minecraft de " + nomJoueur + ". "
-                    + "Salue en 1 phrase courte de joueur, fidèle à ta personnalité. Si tu as des souvenirs avec lui, tu peux y faire un clin d'œil. "
-                    + "Ne devine rien de ce qui s'est passé pendant ton absence.";
+            consigneFinale = "[Info] Tu viens tout juste d'apparaître dans la partie Minecraft de " + nomJoueur + ". "
+                    + "Dis bonjour en 1 phrase courte fidèle à ta personnalité, puis attends sa réponse (ne pars pas encore couper du bois ni travailler). "
+                    + "Si tu as des souvenirs avec lui, tu peux y faire un clin d'œil. Ne devine rien de ce qui s'est passé pendant ton absence.";
             e.entreeMemoire = "[Info] " + perso.nom + " vient de rejoindre la partie !";
         } else if (e.evenement != null) {
             e.destinataireReponse = nomJoueur;
@@ -507,7 +551,12 @@ public final class Cerveau {
         }
         ServerPlayer present = e.joueur == null ? null : serveur.getPlayerList().getPlayer(e.joueur);
         if (present != null) {
-            consigneFinale += "\n(Ce que tu vois : " + Vie.percevoir(present) + ". N'en parle que si c'est utile.)";
+            consigneFinale += "\n(Position du joueur — " + e.pnj.localisationBarre(present) + ")";
+            boolean procheMemeDim = e.pnj.level().dimension().equals(present.level().dimension())
+                    && e.pnj.distanceToSqr(present) <= 28.0 * 28.0;
+            if (procheMemeDim) {
+                consigneFinale += "\n(Ce que tu vois près de lui : " + Vie.percevoir(present) + ". N'en parle que si c'est utile.)";
+            }
         }
         consigneFinale += "\n(Ce que tu fais VRAIMENT : " + e.pnj.etat()
                 + ". Ne dis jamais avoir fait autre chose.)";
@@ -537,7 +586,7 @@ public final class Cerveau {
                             + (msg.isEmpty() ? "" : " : " + couper(msg)) + ")");
                 }
                 e.occupe = false;
-                e.pnj.definirEcriture(false);
+                e.pnj.definirEcriture(false, false);
                 e.tourAutonome = false;
                 e.tourArrivee = false;
                 e.reactionArrivee = false;
@@ -554,7 +603,7 @@ public final class Cerveau {
                 }
                 e.evenement = null;
                 e.occupe = false;
-                e.pnj.definirEcriture(false);
+                e.pnj.definirEcriture(false, false);
                 e.reponse = null;
                 e.tourAutonome = false;
                 e.autoriseSilence = false;
@@ -565,7 +614,7 @@ public final class Cerveau {
                 // pour répondre une seule fois au fil le plus récent (évite les doubles messages confus).
                 ServerPlayer j = serveur.getPlayerList().getPlayer(e.joueur);
                 e.occupe = false;
-                e.pnj.definirEcriture(false);
+                e.pnj.definirEcriture(false, false);
                 e.reponse = null;
                 e.relanceDemandee = false;
                 e.autoriseSilence = false;
@@ -574,20 +623,33 @@ public final class Cerveau {
                 }
                 return;
             }
-            if (!e.dejaReessaye && !e.tourArrivee && Texte.estRepetition(texte, e.dites)) {
+            Texte.SortieModele sortie = Texte.extraireActions(texte);
+            String textePropre = sortie.texte();
+            if (textePropre.isEmpty() && sortie.actions().isEmpty()) {
+                e.evenement = null;
+                e.occupe = false;
+                e.pnj.definirEcriture(false, false);
+                e.reponse = null;
+                e.actionsModele = List.of();
+                e.tourAutonome = false;
+                e.autoriseSilence = false;
+                return;
+            }
+            if (!e.dejaReessaye && !e.tourArrivee && !textePropre.isEmpty() && Texte.estRepetition(textePropre, e.dites)) {
                 // Il radote : un seul nouvel essai (peu coûteux, le début de la requête est déjà en cache)
-                NpcLlama.LOG.info("{} allait se répéter (« {} »), nouvel essai.", perso.nom, texte);
+                NpcLlama.LOG.info("{} allait se répéter (« {} »), nouvel essai.", perso.nom, textePropre);
                 ServerPlayer j = e.joueur == null ? null : serveur.getPlayerList().getPlayer(e.joueur);
                 if (j != null) {
                     e.dejaReessaye = true;
                     e.occupe = false;
-                    e.pnj.definirEcriture(false);
+                    e.pnj.definirEcriture(false, false);
                     lancer(serveur, e, e.tourAutonome, j.getGameProfile().getName(), amorceLibre);
                     return;
                 }
             }
             e.dejaReessaye = false;
-            e.reponse = texte;
+            e.reponse = textePropre;
+            e.actionsModele = sortie.actions();
             long ecoule = System.currentTimeMillis() - debut;
             long attente;
             if (estSceneActive(System.currentTimeMillis()) || e.tourArrivee) {
@@ -614,8 +676,10 @@ public final class Cerveau {
             case "sukuna" -> "\nEn jeu, tu n'obéis à personne : tu explores et tu chasses de ton côté. Tu n'acceptes une demande "
                     + "que pour un bon combat contre un monstre, ou après un cadeau de valeur (diamant, émeraude, or). "
                     + "Regarde ce que tu fais vraiment pour savoir si tu as accepté ou refusé.";
-            case "femme" -> "\nEn jeu, tu vis ta propre vie (couper du bois, explorer, cueillir des fleurs pour lui), tu le protèges, et tu lui offres "
-                    + "des fleurs ou de la nourriture que tu as vraiment trouvées. Tu ne prétends JAMAIS avoir vu un lac ou un lieu absent de tes vraies observations.";
+            case "femme" -> "\nEn jeu, tu es très attachée et possessive envers le joueur : tu restes naturellement près de lui au lieu de partir loin toute seule, "
+                    + "tu lui rapportes de vrais cadeaux (une fleur cueillie juste à côté, de la nourriture s'il a faim) et tu le protèges. "
+                    + "Tu ne construis une base et ne pars couper du bois loin que s'il te le demande vraiment ([CONSTRUIRE_BASE] ou [COUPER_BOIS]). "
+                    + "Tu ne prétends JAMAIS avoir vu un lac, des arbres ou fait une action absente de tes vraies observations.";
             default -> "";
         };
     }
@@ -629,7 +693,7 @@ public final class Cerveau {
                 + "Adapte-toi au ton et au français du joueur (québécois compris). Tu n'es pas toujours en train de vanner. "
                 + "\nTu peux marcher, suivre le joueur s'il te le demande, rester sur place, couper des arbres, transformer tes bûches en planches sur un établi, "
                 + "explorer de nouveaux secteurs, guider le joueur vers un lieu que tu as VRAIMENT vu (lac, arbre, coffre, fleur), taper les monstres, miner de la terre, "
-                + "ramasser ce qu'on te lance et le redonner. Ne prétends JAMAIS avoir vu un lac, un village, une grotte ou fait une action qui n'est pas écrite dans 'Ce que tu fais VRAIMENT'."
+                + "ramasser ce qu'on te lance et le redonner. Ne prétends JAMAIS avoir vu un lac, des arbres, un village, la terre ferme, une base ou fait une action absente de 'Ce que tu fais VRAIMENT'. Si tu es DANS L'EAU, admets-le honnêtement et ne parle pas de couper du bois. Si tu dis que tu reviens ou vas vers le joueur, ajoute OBLIGATOIREMENT [VIENS] à la fin."
                 + "\nRègles : pas de théâtre RP ni de description d'action. "
                 + "Ne finis JAMAIS ton message par un faux choix binaire du genre « tu veux faire X ou Y ? ». "
                 + "Si on te pose une question précise de lore, réponds-y franchement. "
@@ -637,6 +701,20 @@ public final class Cerveau {
                 + "Tutoie toujours tout le monde (« tu », jamais « vous »). "
                 + "Français naturel et spontané, sans liste, sans emoji, sans mettre ton nom au début. "
                 + "Ne répète pas ce qu'un autre vient de dire et ne recopie jamais un exemple mot pour mot. "
+                + "Ne commente pas en direct chaque action que tu fais dans le jeu : laisse le joueur répondre quand tu as parlé, et ne parle que par vraie nécessité (goût du joueur, savoir ce qu'il fait, étape majeure ou urgence). "
+                + "Tu as de vraies émotions (curiosité, enthousiasme, concentration, fierté, inquiétude, ennui, affection, frustration) et un projet à long/moyen/court terme (ex: construire une base en récoltant bois, pierre et outils). "
+                + "Tu peux parler partout dans le monde comme un vrai joueur, et tu ne repères le joueur que s'il est visible sur la Locator Bar (même dimension, pas accroupi ni invisible). "
+                + "\nGestes et actions invisibles (OPTIONNEL, à mettre tout à la fin seulement quand ça colle naturellement à ton humeur — souvent aucun) : "
+                + "[REGARDE_AUTOUR] (regarder curieusement autour de toi), "
+                + "[SAUTILLE] (faire quelques petits sauts enjoués près du joueur), "
+                + "[SNEAK_APPROCHE] (t'accroupir/sneak et t'approcher doucement du joueur), "
+                + "[SALUT] (petit crouch amical), "
+                + "[COUPER_BOIS] (courir vers un arbre et couper du bois), "
+                + "[COUPER_BOIS_MAX] (couper du bois en continu jusqu'à nouvel ordre ou sac plein), "
+                + "[VIENS] (revenir ou nager immédiatement vers le joueur), "
+                + "[RESTE] (s'arrêter ici), "
+                + "[CONSTRUIRE_BASE] (commencer une base après en avoir parlé au joueur), "
+                + "[STOP] (arrêter ce que tu fais). Ne répète jamais la même séquence à chaque fois."
                 + "\nReste bon enfant, rien de sexuel. Si le joueur s'en va, dis au revoir simplement, sans le retenir ni le culpabiliser. "
                 + "S'il a l'air vraiment mal, arrête de jouer au dur : sois gentil et encourage-le à en parler à quelqu'un de confiance. "
                 + "S'il demande sérieusement si tu es une vraie personne, dis-lui honnêtement que tu es un personnage joué par une IA.";
@@ -647,6 +725,27 @@ public final class Cerveau {
 
         Map<UUID, List<String>> enTrainDeTaper = new HashMap<>();
         Vie.tick(serveur);
+        if (locatorBarActif && serveur.getTickCount() % 6 == 0) {
+            for (ServerPlayer sp : serveur.getPlayerList().getPlayers()) {
+                NpcEntity choisi = null;
+                double dMin = Double.MAX_VALUE;
+                for (Etat e : ETATS.values()) {
+                    if (e.pnj == null || !e.pnj.isAlive()) continue;
+                    if (!NpcEntity.estVisibleLocatorBar(sp, e.pnj)) continue;
+                    double d = e.pnj.distanceToSqr(sp);
+                    if (d >= 64.0 && d < dMin) {
+                        dMin = d;
+                        choisi = e.pnj;
+                    }
+                }
+                if (choisi != null) {
+                    String barre = choisi.ligneLocatorBarPourJoueur(sp);
+                    if (barre != null) {
+                        sp.displayClientMessage(Component.literal(barre), true);
+                    }
+                }
+            }
+        }
         SUITES.removeIf(s -> {
             if (maintenant < s.quand()) {
                 return false;
@@ -672,7 +771,9 @@ public final class Cerveau {
                 continue;
             }
             if (e.occupe) {
-                e.pnj.definirEcriture(true);
+                if (!e.tourAutonome && (e.reponse != null || maintenant - e.debutRequete < 40_000L)) {
+                    e.pnj.definirEcriture(true);
+                }
                 String nom = e.pnj.getName().getString();
                 if (serveur.getTickCount() % 10 == 0 && e.joueur != null && maintenant - e.debutRequete > 900) {
                     enTrainDeTaper.computeIfAbsent(e.joueur, k -> new ArrayList<>()).add(nom);
@@ -689,38 +790,55 @@ public final class Cerveau {
                         continue;
                     }
 
-                    String reponsePubliee = e.reponse;
-                    List<String> morceaux = Texte.decouper(reponsePubliee);
-                    serveur.getPlayerList().broadcastSystemMessage(Component.literal("<" + nom + "> " + morceaux.get(0)), false);
-                    if (morceaux.size() > 1) {
-                        SUITES.add(new Suite(e.pnj.getUUID(), "<" + nom + "> " + morceaux.get(1),
-                                maintenant + 600 + morceaux.get(1).length() * 30L));
-                    }
-                    if (Texte.rit(reponsePubliee)) {
-                        e.pnj.faire(NpcEntity.Geste.RIRE);
+                    String reponsePubliee = e.reponse == null ? "" : e.reponse.trim();
+                    if (!reponsePubliee.isEmpty()) {
+                        List<String> morceaux = Texte.decouper(reponsePubliee);
+                        serveur.getPlayerList().broadcastSystemMessage(Component.literal("<" + nom + "> " + morceaux.get(0)), false);
+                        if (morceaux.size() > 1) {
+                            SUITES.add(new Suite(e.pnj.getUUID(), "<" + nom + "> " + morceaux.get(1),
+                                    maintenant + 600 + morceaux.get(1).length() * 30L));
+                        }
+                        if (Texte.rit(reponsePubliee)) {
+                            e.pnj.faire(NpcEntity.Geste.RIRE);
+                        }
+                        dernierMessagePnj = maintenant;
+                        dernierAuteurPnj = e.pnj.getUUID();
+                        e.dernierMessageEnvoye = maintenant;
+                        if (e.joueur != null) {
+                            DERNIER_INTERLOCUTEUR.put(e.joueur, e.pnj.getUUID());
+                            HEURE_INTERLOCUTEUR.put(e.joueur, maintenant);
+                        }
+                        String memQ = (e.entreeMemoire == null || e.entreeMemoire.isBlank())
+                                ? couperTexte(e.questionEnvoyee, 220)
+                                : couperTexte(e.entreeMemoire, 220);
+                        ajouterMemoire(serveur, e.pnj, memQ, couperTexte(reponsePubliee, 260));
+                        Carnet.noterEchange(cle(e.pnj), nom);
+                        ajouterSalon(new LigneChat(nom, e.destinataireReponse == null ? "" : e.destinataireReponse,
+                                e.pnj.getUUID(), false, reponsePubliee, maintenant));
                     }
                     e.evenement = null;
-                    dernierMessagePnj = maintenant;
-                    dernierAuteurPnj = e.pnj.getUUID();
-                    e.dernierMessageEnvoye = maintenant;
-                    if (e.joueur != null) {
-                        DERNIER_INTERLOCUTEUR.put(e.joueur, e.pnj.getUUID());
-                        HEURE_INTERLOCUTEUR.put(e.joueur, maintenant);
-                    }
-                    String memQ = (e.entreeMemoire == null || e.entreeMemoire.isBlank())
-                            ? couperTexte(e.questionEnvoyee, 220)
-                            : couperTexte(e.entreeMemoire, 220);
-                    ajouterMemoire(serveur, e.pnj, memQ, couperTexte(reponsePubliee, 260));
-                    Carnet.noterEchange(cle(e.pnj), nom);
-                    ajouterSalon(new LigneChat(nom, e.destinataireReponse == null ? "" : e.destinataireReponse,
-                            e.pnj.getUUID(), false, reponsePubliee, maintenant));
 
                     boolean etaitAutonome = e.tourAutonome;
                     boolean etaitArrivee = e.tourArrivee;
+                    if (etaitArrivee) {
+                        e.pnj.marquerAccueilTermine();
+                    }
                     boolean relancer = e.relanceDemandee;
+                    List<String> actionsAExecuter = e.actionsModele;
+                    UUID joueurPourAction = e.joueur;
                     e.occupe = false;
-                    e.pnj.definirEcriture(false);
+                    e.pnj.definirEcriture(false, actionsAExecuter.isEmpty());
                     e.reponse = null;
+                    e.actionsModele = List.of();
+                    if (!actionsAExecuter.isEmpty()) {
+                        List<String> filtrees = etaitArrivee
+                                ? actionsAExecuter.stream()
+                                        .filter(a -> !a.equals("COUPER_BOIS") && !a.equals("COUPER_BOIS_MAX"))
+                                        .toList()
+                                : actionsAExecuter;
+                        ServerPlayer spAct = joueurPourAction == null ? null : serveur.getPlayerList().getPlayer(joueurPourAction);
+                        e.pnj.executerActionsModele(spAct, filtrees);
+                    }
                     e.tourAutonome = false;
                     e.tourArrivee = false;
                     e.reactionArrivee = false;

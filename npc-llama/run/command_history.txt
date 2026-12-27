@@ -1,6 +1,3 @@
-/time set day
-/pnj creer margo
-/pnj retirer margo
 /pnj creer luna
 /pnj creer kim
 /pnj creer gojo
@@ -48,3 +45,6 @@
 /pnj creer sukuna
 /pnj creer femme
 /pnj creer sukuna
+/pnj creer femme
+/tp @e[name=Femme] Player405
+/pnj creer femme

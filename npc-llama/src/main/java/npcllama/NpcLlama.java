@@ -62,17 +62,26 @@ public class NpcLlama implements ModInitializer {
      */
     private static void ecouter(ServerPlayer joueur, String texte) {
         double d = Reglages.config.distance_ecoute;
-        double appel = Math.max(d, Reglages.config.distance_appel);
-        List<NpcEntity> aPortee = joueur.serverLevel().getEntitiesOfClass(NpcEntity.class,
-                joueur.getBoundingBox().inflate(appel), n -> n.isAlive() && n.distanceToSqr(joueur) <= appel * appel);
-        List<NpcEntity> proches = aPortee.stream().filter(n -> n.distanceToSqr(joueur) <= d * d).toList();
-        // Un PNJ appelé par son nom entend de plus loin que la discussion normale
-        List<NpcEntity> nommes = aPortee.stream()
+        List<NpcEntity> tous = new ArrayList<>(Cerveau.tousLesPnj());
+        if (tous.isEmpty()) {
+            tous.addAll(joueur.serverLevel().getEntitiesOfClass(NpcEntity.class,
+                    joueur.getBoundingBox().inflate(128), NpcEntity::isAlive));
+        }
+        // Discussion globale comme un joueur : tout PNJ nommé entend partout dans le monde (toute dimension) !
+        List<NpcEntity> nommes = tous.stream()
                 .filter(n -> nomme(texte, n.getName().getString()))
-                .sorted(Comparator.comparingDouble(joueur::distanceToSqr))
+                .sorted(Comparator.comparingDouble(n -> n.level() == joueur.level() ? n.distanceToSqr(joueur) : Double.MAX_VALUE))
                 .toList();
+        List<NpcEntity> proches = tous.stream()
+                .filter(n -> n.level() == joueur.level() && n.distanceToSqr(joueur) <= d * d)
+                .toList();
+        // S'il n'y a qu'un seul PNJ vivant dans le monde, il lit le chat global où qu'il soit
         if (proches.isEmpty() && nommes.isEmpty()) {
-            return;
+            if (tous.size() == 1) {
+                proches = tous;
+            } else {
+                return;
+            }
         }
         // Ignore un fragment de ponctuation isolé ("?", "!", "...") envoyé juste après un vrai message (< 5 s)
         // pour éviter d'écraser ou relancer inutilement une réponse déjà en cours.
@@ -149,9 +158,14 @@ public class NpcLlama implements ModInitializer {
         boolean stop = Texte.stop(texte);
         boolean attaque = Texte.attaque(texte);
         boolean mine = Texte.mineTerre(texte);
+        boolean mineBois = Texte.mineBois(texte);
+        boolean mineMax = Texte.mineMaximum(texte);
         boolean rends = Texte.rends(texte);
-        boolean demande = stop || ordre != 0 || attaque || mine || rends;
+        boolean rappelle = Texte.rappelle(texte);
+        boolean demande = stop || ordre != 0 || attaque || mine || mineBois || mineMax || rends || rappelle;
         for (NpcEntity n : concernes) {
+            n.marquerAccueilTermine();
+            n.noterPreferenceJoueur(texte);
             if (demande && n.obeit(joueur, texte, ordre, attaque, rends)) {
                 if (stop || ordre != 0) {
                     n.abandonner();
@@ -160,11 +174,17 @@ public class NpcLlama implements ModInitializer {
                     n.suivre(joueur.getUUID());
                 } else if (ordre < 0) {
                     n.rester();
+                } else if (rappelle && !stop && !attaque && !mine && !mineBois && !rends) {
+                    n.rejoindre(joueur);
                 }
                 if (attaque) {
                     n.attaquer(joueur, texte);
+                } else if (mineBois) {
+                    n.couperBois(joueur, mineMax);
                 } else if (mine) {
-                    n.miner(joueur);
+                    n.miner(joueur, mineMax);
+                } else if (mineMax) {
+                    n.continuerTacheMax(joueur);
                 } else if (rends) {
                     n.rendre(joueur, texte);
                 }

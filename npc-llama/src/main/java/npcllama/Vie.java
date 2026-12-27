@@ -66,7 +66,7 @@ public final class Vie {
                     pnj.getLookControl().setLookAt(j, 30.0F, 30.0F);
                     pnj.faire(NpcEntity.Geste.FRAPPER);
                     if (Reglages.config.reactions_evenements) {
-                        Cerveau.evenement(j.server, j, pnj, nom(j) + " vient de te donner un coup.",
+                        Cerveau.evenementUrgent(j.server, j, pnj, nom(j) + " vient de te donner un coup.",
                                 nom(j) + " vient de te taper.", false);
                     }
                 }
@@ -97,7 +97,7 @@ public final class Vie {
             int diamants = j.getInventory().countItem(Items.DIAMOND);
             if (Reglages.config.reactions_evenements && s.diamants >= 0) { // pas au tout premier regard
                 if (vie <= 6 && s.vie > 6) {
-                    reagir(j, nom(j) + " n'a presque plus de vie.", false, 16);
+                    reagirUrgent(j, nom(j) + " n'a presque plus de vie.", false, 16);
                 } else if (diamants > s.diamants && s.diamants == 0) {
                     reagirAvecPause(j, nom(j) + " vient de mettre la main sur des diamants.", false);
                 } else if (nuit && !s.nuit) {
@@ -122,12 +122,16 @@ public final class Vie {
         if (s.prochaineInitiative == 0) {
             s.prochaineInitiative = prochaine(maintenant);
         }
-        if (maintenant < s.prochaineInitiative || s.initiativesSansReponse >= 2
-                || maintenant - Cerveau.derniereActivite() < 45_000L) {
+        if (maintenant < s.prochaineInitiative || s.initiativesSansReponse >= 1
+                || maintenant - Cerveau.derniereActivite() < 90_000L) {
             return;
         }
         s.prochaineInitiative = prochaine(maintenant);
         NpcEntity pnj = choisir(j, Reglages.config.distance_ecoute);
+        if (pnj == null) {
+            List<NpcEntity> tous = Cerveau.tousLesPnj();
+            if (!tous.isEmpty()) pnj = tous.get(0);
+        }
         if (pnj != null && Cerveau.evenement(serveur, j, pnj, null,
                 "Personne n'a parlé depuis un moment. Lance toi-même quelque chose de nouveau : une question sincère, "
                         + "une idée à faire ensemble, une remarque sur ce que tu vois ou un souvenir.", true)) {
@@ -164,6 +168,17 @@ public final class Vie {
     private static void reagir(ServerPlayer j, String quoi, boolean peutSeTaire, double rayon) {
         NpcEntity pnj = choisir(j, rayon);
         if (pnj != null && Cerveau.evenement(j.server, j, pnj, quoi, quoi, peutSeTaire)) {
+            suivi(j).dernierEvenement = System.currentTimeMillis();
+        }
+    }
+
+    private static void reagirUrgent(ServerPlayer j, String quoi, boolean peutSeTaire, double rayon) {
+        NpcEntity pnj = choisir(j, rayon);
+        if (pnj == null) {
+            List<NpcEntity> tous = Cerveau.tousLesPnj();
+            if (!tous.isEmpty()) pnj = tous.get(0);
+        }
+        if (pnj != null && Cerveau.evenementUrgent(j.server, j, pnj, quoi, quoi, peutSeTaire)) {
             suivi(j).dernierEvenement = System.currentTimeMillis();
         }
     }
