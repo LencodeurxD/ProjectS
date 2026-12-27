@@ -1,0 +1,13 @@
+{
+  "adresse": "http://127.0.0.1:8080",
+  "cle_api": "",
+  "vitesse_ecriture": 30.0,
+  "attente_max_secondes": 5.0,
+  "distance_ecoute": 12.0,
+  "echanges_en_memoire": 15,
+  "longueur_max_reponse": 150,
+  "reflexion": false,
+  "afficher_temps": true,
+  "demarrage_auto": true,
+  "script_demarrage": "C:\\WindowsLocal\\scripts\\demarrer-moteur.ps1"
+}

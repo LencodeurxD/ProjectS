@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "npcllama",
+  "version": "1.4.0",
+  "name": "PNJ LLAMA",
+  "description": "Des PNJ qui jasent dans le chat avec ton LLAMA local.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["npcllama.NpcLlama"],
+    "client": ["npcllama.client.NpcLlamaClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}

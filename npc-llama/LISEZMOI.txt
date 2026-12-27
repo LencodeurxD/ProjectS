@@ -1,0 +1,22 @@
+PNJ LLAMA - Minecraft 1.21.1 (Fabric + Fabric API)
+
+1. Le mod démarre le moteur tout seul avec
+   C:\WindowsLocal\scripts\demarrer-moteur.ps1 (journal : logs/npc-llama-moteur.log).
+   Pour désactiver : "demarrage_auto": false dans reglages.json.
+2. Compile avec Gradle. Le mod est dans build/libs (le fichier sans "sources").
+3. Mets-le dans le dossier mods, avec Fabric API.
+4. En jeu :
+   /pnj creer tous       (ou margo, bruno, nico, kim, gaston, yvon, luna, tibo)
+   parle dans le chat, à moins de 12 blocs
+   /pnj suivre margo     /pnj rester margo
+   /pnj oublier margo    /pnj retirer margo
+   /pnj liste            /pnj recharger
+
+Réglages : dossier config/npc-llama (créé au premier lancement)
+   personnages.json : nom, apparence, caractère
+   reglages.json      : adresse du moteur, vitesse d'écriture, etc.
+Apparences : steve, alex, ari, efe, kai, makena, noor, sunny, zuri
+Après un changement : /pnj recharger (l'apparence et le nom d'un PNJ
+déjà créé ne changent pas : retire-le et recrée-le).
+
+En cas d'erreur, envoie le message de Gradle ou le fichier logs/latest.log.
