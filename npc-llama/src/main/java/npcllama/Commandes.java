@@ -21,12 +21,42 @@ public final class Commandes {
                 .then(Commands.literal("creer").then(Commands.literal("tous").executes(Commandes::creerTous)))
                 .then(avecNom("creer", Commandes::creer))
                 .then(avecNom("retirer", c -> agir(c, (pnj, j) -> {
-                    Cerveau.oublier(j.server, pnj.getUUID());
+                    Cerveau.retirer(pnj);
+                    pnj.lacherSac();
                     pnj.discard();
                 })))
                 .then(avecNom("suivre", c -> agir(c, (pnj, j) -> pnj.suivre(j.getUUID()))))
-                .then(avecNom("rester", c -> agir(c, (pnj, j) -> pnj.suivre(null))))
-                .then(avecNom("oublier", c -> agir(c, (pnj, j) -> Cerveau.oublier(j.server, pnj.getUUID()))))
+                .then(avecNom("rester", c -> agir(c, (pnj, j) -> pnj.rester())))
+                .then(avecNom("oublier", c -> agir(c, (pnj, j) -> Cerveau.oublier(j.server, pnj))))
+                .then(Commands.literal("duo")
+                        .then(Commands.literal("on").executes(c -> {
+                            Reglages.config.discussion_entre_pnj = true;
+                            return sauver(c, "Discussions simultanées entre PNJ activées.");
+                        }))
+                        .then(Commands.literal("off").executes(c -> {
+                            Reglages.config.discussion_entre_pnj = false;
+                            return sauver(c, "Discussions simultanées entre PNJ désactivées.");
+                        })))
+                .then(Commands.literal("calme")
+                        .then(Commands.literal("on").executes(c -> {
+                            Reglages.config.reactions_evenements = false;
+                            Reglages.config.initiative_secondes = 0;
+                            return sauver(c, "Ils ne parlent plus que si tu leur parles (ou entre eux).");
+                        }))
+                        .then(Commands.literal("off").executes(c -> {
+                            Reglages.config.reactions_evenements = true;
+                            Reglages.config.initiative_secondes = 150;
+                            return sauver(c, "Ils réagissent et lancent des sujets à nouveau.");
+                        })))
+                .then(Commands.literal("temps")
+                        .then(Commands.literal("on").executes(c -> {
+                            Reglages.config.afficher_temps = true;
+                            return sauver(c, "Temps de réponse affichés.");
+                        }))
+                        .then(Commands.literal("off").executes(c -> {
+                            Reglages.config.afficher_temps = false;
+                            return sauver(c, "Temps de réponse masqués.");
+                        })))
                 .then(Commands.literal("liste").executes(c -> dire(c, "Personnalités : " + String.join(", ", Reglages.persos.keySet()))))
                 .then(Commands.literal("recharger").executes(c -> NpcLlama.recharger()
                         ? dire(c, "Réglages rechargés.")
@@ -47,7 +77,16 @@ public final class Commandes {
         if (p == null) {
             return echec(c, "Personnalité inconnue. Essaie /pnj liste");
         }
-        if (!apparaitre(j, id, p, 0)) {
+        // Pas de clone : s'il est déjà dans le coin, on le ramène devant le joueur
+        NpcEntity deja = j.serverLevel()
+                .getEntitiesOfClass(NpcEntity.class, j.getBoundingBox().inflate(64), n -> n.getPerso().equals(id))
+                .stream().findFirst().orElse(null);
+        if (deja != null) {
+            deja.suivre(null);
+            placer(deja, j, 0);
+            return dire(c, p.nom + " était déjà là : ramené devant toi.");
+        }
+        if (!apparaitre(j, id, p, 0, true)) {
             return echec(c, "Impossible de créer le PNJ.");
         }
         return dire(c, p.nom + " est là. Parle-lui dans le chat.");
@@ -61,28 +100,47 @@ public final class Commandes {
             boolean present = !j.serverLevel().getEntitiesOfClass(NpcEntity.class, j.getBoundingBox().inflate(64),
                     n -> n.getPerso().equals(e.getKey())).isEmpty();
             if (!present) {
-                apparaitre(j, e.getKey(), e.getValue(), place * 2);
+                apparaitre(j, e.getKey(), e.getValue(), place * 2, false);
             }
             place++;
         }
         return dire(c, "Tout le monde est là. Nomme quelqu'un pour lui parler.");
     }
 
-    private static boolean apparaitre(ServerPlayer j, String id, Reglages.Perso p, int decalage) {
+    private static boolean apparaitre(ServerPlayer j, String id, Reglages.Perso p, int decalage, boolean sceneActive) {
         ServerLevel monde = j.serverLevel();
         NpcEntity pnj = NpcLlama.PNJ.create(monde);
         if (pnj == null) {
             return false;
         }
+        placer(pnj, j, decalage);
+        pnj.configurer(id, p);
+        monde.addFreshEntity(pnj);
+        if (sceneActive) {
+            Cerveau.annoncerArrivee(j.server, pnj, j);
+        } else {
+            Cerveau.annoncerArrivee(pnj);
+        }
+        return true;
+    }
+
+    private static void placer(NpcEntity pnj, ServerPlayer j, int decalage) {
+        ServerLevel monde = j.serverLevel();
         BlockPos devant = j.blockPosition().relative(j.getDirection(), 3)
                 .relative(j.getDirection().getClockWise(), decalage);
         boolean libre = monde.getBlockState(devant).isAir() && monde.getBlockState(devant.above()).isAir();
         double x = libre ? devant.getX() + 0.5 : j.getX();
         double z = libre ? devant.getZ() + 0.5 : j.getZ();
         pnj.moveTo(x, j.getY(), z, j.getYRot() + 180, 0);
-        pnj.configurer(id, p);
-        monde.addFreshEntity(pnj);
-        return true;
+    }
+
+    private static int sauver(CommandContext<CommandSourceStack> c, String texte) {
+        try {
+            Reglages.sauver();
+        } catch (java.io.IOException e) {
+            NpcLlama.LOG.warn("Réglages non sauvegardés", e);
+        }
+        return dire(c, texte);
     }
 
     private static int agir(CommandContext<CommandSourceStack> c, BiConsumer<NpcEntity, ServerPlayer> action)

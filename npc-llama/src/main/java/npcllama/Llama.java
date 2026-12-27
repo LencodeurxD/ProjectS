@@ -24,10 +24,15 @@ public final class Llama {
             .build();
 
     public static CompletableFuture<String> demander(Reglages.Config c, List<Message> messages, String nom) {
+        return demander(c, messages, nom, c.longueur_max_reponse, 0.8);
+    }
+
+    public static CompletableFuture<String> demander(Reglages.Config c, List<Message> messages, String nom,
+            int jetons, double temperature) {
         JsonObject corps = new JsonObject();
         corps.add("messages", GSON.toJsonTree(messages));
-        corps.addProperty("max_tokens", c.longueur_max_reponse);
-        corps.addProperty("temperature", 0.8);
+        corps.addProperty("max_tokens", jetons);
+        corps.addProperty("temperature", temperature);
         corps.add("chat_template_kwargs", GSON.toJsonTree(Map.of("enable_thinking", c.reflexion)));
 
         HttpRequest.Builder requete = HttpRequest.newBuilder(URI.create(c.adresse + "/v1/chat/completions"))
@@ -57,9 +62,35 @@ public final class Llama {
                 });
     }
 
+    /** Envoie une requête d'un seul jeton : le modèle se charge en mémoire et met le début en cache. */
+    public static void chauffer(Reglages.Config c, List<Message> messages) {
+        JsonObject corps = new JsonObject();
+        corps.add("messages", GSON.toJsonTree(messages));
+        corps.addProperty("max_tokens", 1);
+        corps.add("chat_template_kwargs", GSON.toJsonTree(Map.of("enable_thinking", c.reflexion)));
+
+        HttpRequest.Builder requete = HttpRequest.newBuilder(URI.create(c.adresse + "/v1/chat/completions"))
+                .timeout(Duration.ofSeconds(120))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(corps.toString(), StandardCharsets.UTF_8));
+        if (c.cle_api != null && !c.cle_api.isBlank()) {
+            requete.header("Authorization", "Bearer " + c.cle_api);
+        }
+        HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.discarding()).exceptionally(e -> null);
+    }
+
     static String nettoyer(String texte, String nom) {
         String t = texte.replaceAll("(?s)<think>.*?</think>", " ").replaceAll("\\s+", " ").trim();
         t = t.replaceFirst("(?iu)^" + java.util.regex.Pattern.quote(nom) + "\\s*:\\s*", "");
+        t = t.replaceFirst("(?iu)^<\\s*" + java.util.regex.Pattern.quote(nom) + "\\s*>\\s*", "");
+        // Descriptions d'action au début ou à la fin (*sourit*) et guillemets autour de toute la réplique
+        t = t.replaceAll("^\\*[^*]+\\*\\s*|\\s*\\*[^*]+\\*$", "").trim();
+        if (t.length() > 1 && (t.startsWith("\"") && t.endsWith("\"") || t.startsWith("«") && t.endsWith("»"))) {
+            String dedans = t.substring(1, t.length() - 1);
+            if (!dedans.contains("\"") && !dedans.contains("«") && !dedans.contains("»")) {
+                t = dedans.trim();
+            }
+        }
         // Les caractères de code couleur et de contrôle n'ont rien à faire dans le chat
         return t.replace("§", "").trim();
     }

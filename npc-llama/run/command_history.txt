@@ -1,9 +1,3 @@
-/pnj creer margo
-/pnj oublier margo
-/pnj retirer margo
-/pnj creer margo
-/pnj retirer margo
-/pnj creer margo
 /pnj retirer margo
 /pnj creer margo
 /pnj retirer margo
@@ -17,3 +11,40 @@
 /pnj retirer margo
 /pnj creer luna
 /pnj creer kim
+/pnj creer gojo
+/pnj retirer gojo
+/pnj creer gojo
+/pnj creer arianne
+/pnj creer sukuna
+/pnj creer makima
+/pnj creer gojo
+/pnj creer sukuna
+/pnj creer gojo
+/pnj creer sukuna
+/kill @a
+/kill @2
+/kill @e
+/pnj creer gojo
+/pnj creer sukuna
+/pnj creer gojo
+/pnj creer arianne
+/pnj creer sukuna
+/pnj creer gojo
+/pnj creer makima
+/pnj creer gojo
+/pnj creer sukuna
+/pnj creer gojo
+/pnj creer sukuna
+/pnj creer arianne
+/pnj creer femme
+/pnj creer sukunaa
+/pnj creer sukuna
+/pnj creer gojo
+/pnj creer sukuna
+/pnj creer gojo
+/pnj creer makima
+/pnj creer gojo
+/summon pig
+/pnj creer femme
+/pnj creer sukuna
+/pnj creer femme

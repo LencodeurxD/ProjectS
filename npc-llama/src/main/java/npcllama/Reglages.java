@@ -18,18 +18,34 @@ public final class Reglages {
         public double vitesse_ecriture = 30;
         public double attente_max_secondes = 5;
         public double distance_ecoute = 12;
+        public double distance_appel = 32;
         public int echanges_en_memoire = 15;
-        public int longueur_max_reponse = 150;
+        public int longueur_max_reponse = 95;
         public boolean reflexion = false;
-        public boolean afficher_temps = true;
+        public boolean afficher_temps = false;
         public boolean demarrage_auto = true;
         public String script_demarrage = "C:\\WindowsLocal\\scripts\\demarrer-moteur.ps1";
+
+        // Discussions naturelles entre PNJ proches (pauses réalistes, priorité au joueur)
+        public boolean discussion_entre_pnj = true;
+        public double distance_entre_pnj = 8.0;
+        public double pause_entre_pnj_secondes = 35.0;
+        public double delai_react_min_secondes = 4.0;
+        public double delai_react_max_secondes = 9.0;
+        public double ecart_min_affichage_secondes = 3.0;
+        public int tours_max_entre_pnj = 2;
+        public double probabilite_rebond_pnj = 0.45;
+        public int max_requetes_simultanees = 3;
+        public boolean couper_si_interrompu = true;
+        public boolean reactions_evenements = true;
+        public double initiative_secondes = 150;
     }
 
     public static final class Perso {
         public String nom;
         public String apparence;
         public String description;
+        public Double bavard; // facultatif, de 0 (discret) à 1 (moulin à paroles)
 
         Perso(String nom, String apparence, String description) {
             this.nom = nom;
@@ -41,6 +57,7 @@ public final class Reglages {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     public static Config config = new Config();
     public static Map<String, Perso> persos = defauts();
+    private static Path fichierReglages;
 
     static Map<String, Perso> defauts() {
         Map<String, Perso> m = new LinkedHashMap<>();
@@ -76,8 +93,16 @@ public final class Reglages {
         }
         // Réécrit le fichier pour qu'il montre tous les réglages actuels
         Files.writeString(dossier.resolve("reglages.json"), GSON.toJson(c), StandardCharsets.UTF_8);
+        fichierReglages = dossier.resolve("reglages.json");
         config = c;
         persos = p;
+    }
+
+    /** Garde les réglages changés en jeu pour la prochaine partie. */
+    public static void sauver() throws IOException {
+        if (fichierReglages != null) {
+            Files.writeString(fichierReglages, GSON.toJson(config), StandardCharsets.UTF_8);
+        }
     }
 
     private static <T> T lire(Path fichier, java.lang.reflect.Type type, T defaut) throws IOException {

@@ -1,0 +1,22 @@
+{
+  "minecraft:recipes/decorations/crafting_table": {
+    "criteria": {
+      "unlock_right_away": "2026-12-27 10:15:05 -0500"
+    },
+    "done": true
+  },
+  "minecraft:adventure/adventuring_time": {
+    "criteria": {
+      "minecraft:snowy_plains": "2026-12-27 10:15:34 -0500",
+      "minecraft:snowy_beach": "2026-12-27 10:15:10 -0500"
+    },
+    "done": false
+  },
+  "minecraft:recipes/building_blocks/packed_ice": {
+    "criteria": {
+      "has_ice": "2026-12-27 10:15:56 -0500"
+    },
+    "done": true
+  },
+  "DataVersion": 3955
+}

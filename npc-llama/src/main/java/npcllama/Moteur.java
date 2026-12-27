@@ -8,6 +8,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.function.Consumer;
 
 /** Démarre le moteur llama.cpp à l'ouverture du jeu s'il ne tourne pas déjà. */
@@ -17,7 +18,10 @@ public final class Moteur {
             return;
         }
         // En arrière-plan pour ne pas figer le lancement du jeu
-        Thread fil = new Thread(() -> lancer(c, journal, noter), "npcllama-moteur");
+        Thread fil = new Thread(() -> {
+            lancer(c, journal, noter);
+            prechauffer(c, noter);
+        }, "npcllama-moteur");
         fil.setDaemon(true);
         fil.start();
     }
@@ -44,6 +48,33 @@ public final class Moteur {
             noter.accept("Démarrage du moteur demandé. Détails : " + journal);
         } catch (IOException e) {
             noter.accept("Impossible de lancer le moteur : " + e.getMessage());
+        }
+    }
+
+    /** Attend que le modèle soit chargé, puis lui fait faire un premier calcul (le plus lent). */
+    private static void prechauffer(Reglages.Config c, Consumer<String> noter) {
+        HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+        HttpRequest sante = HttpRequest.newBuilder(URI.create(c.adresse + "/health"))
+                .timeout(Duration.ofSeconds(3)).build();
+        for (int essai = 0; essai < 90; essai++) {
+            try {
+                if (http.send(sante, HttpResponse.BodyHandlers.discarding()).statusCode() == 200) {
+                    Llama.chauffer(c, List.of(new Llama.Message("user", "Salut")));
+                    noter.accept("Modèle prêt, préchauffage lancé.");
+                    return;
+                }
+            } catch (IOException e) {
+                // le serveur n'écoute pas encore
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            try {
+                Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
         }
     }
 
