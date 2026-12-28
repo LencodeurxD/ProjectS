@@ -1,5 +1,6 @@
 package npcllama;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -8,6 +9,9 @@ import java.net.http.HttpResponse;
 import java.util.concurrent.CompletableFuture;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,6 +24,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -41,6 +49,7 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
@@ -56,38 +65,68 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Son esprit : des envies, une mémoire, un but à elle, et des gestes de base qu'elle combine librement.
- * Boucle : percevoir, se souvenir, décider, agir, constater le résultat, recommencer.
+ * Son unique cerveau : il répond au joueur, décide ce qu'elle fait et tient ses promesses.
+ * Une seule mémoire, une seule décision : ce qu'elle dit et ce qu'elle fait sortent de la même réponse.
  */
 final class Esprit extends Goal {
     /** Elle ne démolit ni ne vide ce que le joueur a construit. */
     private static final boolean RESPECTE_TES_CONSTRUCTIONS = true;
     private static final Set<String> INTERDITS = Set.of(
             "flint_and_steel", "fire_charge", "lava_bucket", "tnt", "end_crystal", "tnt_minecart");
+    /** Emplacement de cache du serveur réservé à ce cerveau (le 0 sert au maintien en mémoire). */
+    private static final int SLOT = 1;
+    private static final Pattern NOMBRE = Pattern.compile("\\b([1-9][0-9]?)\\b");
 
     private record Souvenir(long quand, int poids, String texte) { }
+
+    /** Une promesse : elle reste tant qu'elle n'est pas tenue, abandonnée ou impossible. */
+    private static final class Tache {
+        final String type;
+        final UUID joueur;
+        final long debut;
+        int n;
+        int echecs;
+        int dernierCompte = -1;
+        String cible = "";
+        boolean lancee;
+
+        Tache(String type, int n, UUID joueur, long debut) {
+            this.type = type;
+            this.n = n;
+            this.joueur = joueur;
+            this.debut = debut;
+        }
+    }
 
     private final NpcEntity pnj;
     private final List<Souvenir> memoire = new ArrayList<>();
     private final Deque<JsonObject> actions = new ArrayDeque<>();
     private final List<String> resultats = new ArrayList<>();
     private final Set<BlockPos> posesParElle = new HashSet<>();
+    private Tache tache;
     private String but = "";
     private String pensee = "";
     private boolean charge;
     private boolean enReflexion;
+    private boolean aRepondre;
+    private boolean suitDeLoin;
+    private String evenement;
+    private boolean evenementPresse;
+    private String dernierMessage = "";
     private CompletableFuture<HttpResponse<String>> requete;
     private int secondes;
     private int generation;
     private int nouveaux;
-    private long prochainePensee = System.currentTimeMillis() + 20_000L;
+    private long derniereParole;
+    private long prochainePensee = System.currentTimeMillis() + 15_000L;
 
-    // Envies, de 0 à 10
-    private double lien = 3, ennui = 3, peur = 0, curiosite = 6;
     private boolean nuit, pluie, joueurMal;
 
     private JsonObject action;
     private BlockPos origine = BlockPos.ZERO; // les coordonnées qu'elle donne partent d'ici
+    private BlockPos cibleResolue;
+    private BlockPos derniereCibleAller;
+    private final Map<BlockPos, Long> blocsRates = new LinkedHashMap<>();
     private int temps;
     private int travail;
 
@@ -96,7 +135,7 @@ final class Esprit extends Goal {
         setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
     }
 
-    // ---------- Vie intérieure ----------
+    // ---------- Ce qui lui arrive ----------
 
     /** Appelé une fois par seconde. */
     void battement() {
@@ -104,13 +143,6 @@ final class Esprit extends Goal {
         charger();
         if (++secondes % 20 == 0) diagnostiquer();
         if (!(pnj.level().getNearestPlayer(pnj, 64.0) instanceof ServerPlayer j) || j.isSpectator()) return;
-
-        lien = borne(lien + (pnj.distanceToSqr(j) < 64 ? 0.01 : 0.03));
-        ennui = borne(ennui + (actions.isEmpty() && action == null ? 0.05 : -0.1));
-        curiosite = borne(curiosite + (pnj.getRandom().nextDouble() - 0.5) * 0.3);
-        boolean danger = !pnj.level().getEntitiesOfClass(Mob.class, pnj.getBoundingBox().inflate(10),
-                m -> m.isAlive() && m instanceof Enemy).isEmpty();
-        peur = borne(peur + (danger ? 1.0 : -0.2));
 
         long heure = pnj.level().getDayTime() % 24000;
         boolean n = heure > 13000 && heure < 23000;
@@ -120,19 +152,28 @@ final class Esprit extends Goal {
         if (p && !pluie) vivre("Il s'est mis à pleuvoir.", 2);
         pluie = p;
         boolean mal = j.getHealth() <= 8;
-        if (mal && !joueurMal) vivre(j.getGameProfile().getName() + " a failli mourir.", 7);
+        if (mal && !joueurMal) evenement(j.getGameProfile().getName() + " est en train de mourir.", true);
         joueurMal = mal;
 
-        if (!enReflexion && actions.isEmpty() && action == null && pnj.disponible()
-                && System.currentTimeMillis() >= prochainePensee) {
+        tenir();
+
+        if (enReflexion) return;
+        long maintenant = System.currentTimeMillis();
+        if (aRepondre) {
+            if (maintenant >= prochainePensee) penser(j);
+        } else if (evenement != null) {
+            if (evenementPresse || maintenant - derniereParole > 6_000L) penser(j);
+        } else if (tache == null && actions.isEmpty() && action == null && pnj.disponible()
+                && maintenant >= prochainePensee) {
             penser(j);
         }
     }
 
     /** Écrit dans latest.log ce qui l'occupe : sert à trouver pourquoi elle se fige. */
     private void diagnostiquer() {
-        NpcLlama.LOG.info("[etat] disponible={} reflechit={} gestes={} buts={} en {}", pnj.disponible(), enReflexion,
-                actions.size() + (action == null ? 0 : 1), pnj.butsActifs(), pnj.blockPosition().toShortString());
+        NpcLlama.LOG.info("[etat] disponible={} reflechit={} gestes={} tache={} buts={} en {}", pnj.disponible(),
+                enReflexion, actions.size() + (action == null ? 0 : 1), tache == null ? "aucune" : tache.type,
+                pnj.butsActifs(), pnj.blockPosition().toShortString());
     }
 
     void vivre(String texte, int poids) {
@@ -145,87 +186,372 @@ final class Esprit extends Goal {
         sauver();
     }
 
-    /** Le joueur lui parle : elle abandonne ce qu'elle faisait et repense. */
+    /** Le joueur lui parle : elle répond tout de suite, sans lâcher ce qu'elle est en train de faire. */
     void entendu(ServerPlayer j, String texte) {
         vivre(j.getGameProfile().getName() + " t'a dit : « " + texte + " »", 6);
-        lien = 1;
-        ennui = 0;
-        generation++;
-        actions.clear();
-        action = null;
-        enReflexion = false;
-        if (requete != null) requete.cancel(true); // libère le modèle pour te répondre
-        prochainePensee = System.currentTimeMillis() + 5_000L;
+        dernierMessage = texte;
+        aRepondre = true;
+        if (Texte.stop(texte)) {
+            actions.clear();
+            action = null;
+            if (tache != null) {
+                vivre("Tu as arrêté « " + decrire(tache) + " » parce qu'il te l'a demandé.", 6);
+                tache = null;
+                sauver();
+            }
+        }
+        annulerReflexion(); // la réflexion en cours ne connaît pas encore ce message
+        penser(j);
     }
+
+    /** Elle vient d'apparaître dans la partie. */
+    void arrivee(ServerPlayer j) {
+        pnj.marquerAccueilTermine();
+        evenement("Tu viens d'arriver dans la partie de " + j.getGameProfile().getName()
+                + ". Dis-lui bonjour, avec un souvenir si vous en avez.", true);
+    }
+
+    /** Quelque chose vient de se passer dans le jeu. */
+    void evenement(String texte, boolean presse) {
+        vivre(texte, 5);
+        if (tache != null && !presse) return; // elle reste concentrée sur sa promesse
+        evenement = texte;
+        evenementPresse = presse;
+    }
+
+    private void annulerReflexion() {
+        generation++;
+        enReflexion = false;
+        if (requete != null) requete.cancel(true); // libère le modèle
+    }
+
+    // ---------- Penser ----------
 
     /** Partie fixe, placée en premier : le serveur la garde en cache au lieu de la relire à chaque fois. */
     private static final String CONSIGNES = """
-            Tu vis dans ce monde Minecraft. Tu n'es pas une assistante : tu as tes goûts, tes humeurs et tes projets,
-            qui durent d'un moment à l'autre. Tu peux préparer des surprises, poser une question sur ce que tu as vu,
-            aider, bouder ou flâner. Pour fabriquer ou poser, il te faut les matériaux.
-            Décide 1 à 4 gestes, dans l'ordre. Ne parle pas à chaque fois. Quand tu parles : 12 mots au plus.
-            Gestes (positions x,y,z par rapport à toi) :
-            {"a":"aller","x":0,"y":0,"z":0} ou {"a":"aller","vers":"joueur"}
-            {"a":"casser","x":0,"y":0,"z":0}
-            {"a":"poser","objet":"minecraft:id","x":0,"y":0,"z":0}
-            {"a":"utiliser","objet":"minecraft:id ou vide","x":0,"y":0,"z":0}
-            {"a":"fabriquer","objet":"minecraft:id","n":1}  {"a":"cuire","objet":"minecraft:id","n":1}
-            {"a":"donner","objet":"minecraft:id","n":1}
-            {"a":"deposer" ou "prendre","objet":"minecraft:id","n":1,"x":0,"y":0,"z":0}
-            {"a":"attaquer","cible":"nom"}  {"a":"ecrire","texte":"...","x":0,"y":0,"z":0}
-            {"a":"dire","texte":"..."}  {"a":"geste","nom":"saluer|rire|sauter|accroupir"}
-            {"a":"attendre","s":10}  {"a":"retenir","texte":"..."}
-            Réponds uniquement en JSON, très court : {"pensee":"10 mots","but":"8 mots","actions":[...]}
+            Tu joues à Minecraft. Tu n'es pas une assistante : tu as tes goûts, tes humeurs et tes envies.
+            Tu as UN seul esprit : ce que tu dis et ce que tu fais viennent de la même décision.
+            Parle comme un joueur dans le chat : français simple (québécois compris), tutoiement, 1 ou 2 phrases courtes,
+            sans liste, sans emoji, sans décrire tes actions entre astérisques.
+            N'affirme jamais avoir vu ou fait une chose absente de MAINTENANT ou de tes souvenirs.
+
+            Réponds en JSON :
+            "pensee" : ce que tu te dis, en quelques mots.
+            "dire" : ce que tu dis à voix haute, ou "" si tu n'as rien à dire. Réponds toujours au joueur s'il te parle.
+            "tache" : une tâche longue que ton corps fera jusqu'au bout. Si tu dis que tu vas la faire, mets-la ici.
+              "aucune" (on ne change rien, ta tâche en cours continue)
+              "bois", "pierre", "terre" : en ramasser "n" et les lui apporter
+              "nourriture" : en trouver et la lui donner
+              "suivre" (marcher derrière lui), "venir" (le rejoindre une fois), "rester" (t'arrêter ici)
+              "explorer" (partir devant), "montrer" (l'emmener voir "cible" : lac, arbre, fleur, coffre ou base)
+              "attaquer" (la créature "cible"), "donner" (lui remettre "cible" de ton sac, ou "tout")
+              "stop" (abandonner ta tâche en cours)
+            "gestes" : seulement quand "tache" est "aucune" et qu'aucune tâche n'est en cours : 0 à 4 petites
+            actions à toi, dans l'ordre (positions x,y,z par rapport à toi) :
+              aller (vers = nom de bloc ou "joueur", ou x,y,z), casser (x,y,z), poser (objet,x,y,z),
+              utiliser (objet,x,y,z), fabriquer (objet,n), cuire (objet,n), deposer ou prendre (objet,n,x,y,z),
+              ecrire (texte,x,y,z), geste (nom = saluer, rire, sauter ou accroupir), attendre (s), retenir (texte).
+            Quand personne ne te demande rien, choisis une envie à toi et fais-la avec des gestes, sans toujours parler.
             """;
 
+    private static final List<String> TACHES = List.of("aucune", "bois", "pierre", "terre", "nourriture", "suivre",
+            "venir", "rester", "explorer", "montrer", "attaquer", "donner", "stop");
+
+    private static JsonObject type(String nom) {
+        JsonObject o = new JsonObject();
+        o.addProperty("type", nom);
+        return o;
+    }
+
+    private static JsonObject choix(List<String> valeurs) {
+        JsonObject o = type("string");
+        JsonArray a = new JsonArray();
+        valeurs.forEach(a::add);
+        o.add("enum", a);
+        return o;
+    }
+
+    private static JsonObject objet(JsonObject proprietes, String... requis) {
+        JsonObject o = type("object");
+        o.add("properties", proprietes);
+        JsonArray r = new JsonArray();
+        for (String s : requis) r.add(s);
+        o.add("required", r);
+        o.addProperty("additionalProperties", false);
+        return o;
+    }
+
+    /** Le serveur force la réponse à suivre cette forme : plus de JSON illisible. */
+    private static JsonObject schema() {
+        JsonObject g = new JsonObject();
+        g.add("a", choix(List.of("aller", "casser", "poser", "utiliser", "fabriquer", "cuire", "deposer",
+                "prendre", "ecrire", "geste", "attendre", "retenir")));
+        for (String c : List.of("vers", "objet", "nom", "texte")) g.add(c, type("string"));
+        for (String c : List.of("x", "y", "z", "n", "s")) g.add(c, type("integer"));
+        JsonObject gestes = type("array");
+        gestes.add("items", objet(g, "a"));
+        gestes.addProperty("maxItems", 4);
+
+        JsonObject props = new JsonObject();
+        props.add("pensee", type("string"));
+        props.add("dire", type("string"));
+        props.add("tache", choix(TACHES));
+        props.add("n", type("integer"));
+        props.add("cible", type("string"));
+        props.add("gestes", gestes);
+        return objet(props, "pensee", "dire", "tache");
+    }
+
     private void penser(ServerPlayer j) {
-        if (Cerveau.estOccupe(pnj.getUUID())) return; // le chat passe avant
-        String situation = percevoir(j);
-        String demande = "SOUVENIRS :\n" + rappeler(situation)
-                + "\nBUT : " + (but.isEmpty() ? "aucun, à toi d'en trouver un" : but)
-                + String.format(Locale.ROOT, "%nENVIES (0 à 10) : contact %.0f, ennui %.0f, peur %.0f, curiosité %.0f",
-                        lien, ennui, peur, curiosite)
-                + "\nPERCEPTION :\n" + situation
-                + "\nDERNIERS RÉSULTATS : " + (resultats.isEmpty() ? "aucun" : String.join(" ; ", resultats));
+        if (enReflexion) return;
+        charger();
+        boolean repond = aRepondre;
+        boolean presse = evenementPresse;
+        String nom = j.getGameProfile().getName();
+        String raison = repond ? nom + " vient de te parler (dernière ligne de ton journal) : réponds-lui."
+                : evenement != null ? "Il vient de se passer : " + evenement
+                : "Personne ne te demande rien : que veux-tu faire maintenant ?";
+        evenement = null;
+        evenementPresse = false;
+
+        Reglages.Perso perso = Reglages.persos.get(pnj.getPerso());
+        String systeme = "Tu es " + pnj.getName().getString() + ". " + (perso == null ? "" : perso.description)
+                + "\n" + CONSIGNES;
+        // L'ordre compte : ce qui change le plus est à la fin, pour que le serveur réutilise le début.
+        String demande = rappeler()
+                + "\n=== MAINTENANT ===\n" + percevoir(j)
+                + "\nTÂCHE EN COURS : " + (tache == null ? "aucune" : decrire(tache))
+                + "\nDERNIERS GESTES : " + (resultats.isEmpty() ? "aucun" : String.join(" ; ", resultats))
+                + "\nTON ENVIE DU MOMENT : " + (but.isEmpty() ? "à trouver" : but)
+                + "\n" + raison;
         List<Llama.Message> messages = List.of(
-                new Llama.Message("system", "Tu es " + pnj.getName().getString() + ".\n" + CONSIGNES),
+                new Llama.Message("system", systeme),
                 new Llama.Message("user", demande));
+
         enReflexion = true;
         int jeton = ++generation;
         MinecraftServer serveur = j.server;
         BlockPos ici = pnj.blockPosition();
         long debut = System.currentTimeMillis();
-        requete = Llama.penser(Reglages.config, messages, 320);
+        if (repond) j.displayClientMessage(Component.literal(Texte.tapent(List.of(pnj.getName().getString()))), true);
+        requete = Llama.penser(Reglages.config, messages, 350, SLOT,
+                Reglages.config.parser_json_strict ? schema() : null);
         requete.whenComplete((reponse, erreur) -> serveur.execute(() -> {
             if (jeton != generation) return;
             enReflexion = false;
-            prochainePensee = System.currentTimeMillis() + 3_000L + pnj.getRandom().nextInt(8_000);
-            double secondes = (System.currentTimeMillis() - debut) / 1000.0;
-            if (erreur != null) {
-                NpcLlama.LOG.warn("[esprit] pas de réponse après {} s : {}", secondes, erreur.toString());
-                return;
-            }
+            prochainePensee = System.currentTimeMillis() + 15_000L + pnj.getRandom().nextInt(15_000);
+            double duree = (System.currentTimeMillis() - debut) / 1000.0;
             if (!pnj.isAlive()) return;
             String texte = "";
             try {
+                if (erreur != null) throw new IllegalStateException(erreur.toString());
                 texte = Llama.contenu(reponse);
-                NpcLlama.LOG.info("[esprit] {} s : {}", secondes, texte.replaceAll("\\s+", " "));
-                JsonObject o = json(texte);
-                pensee = chaine(o, "pensee");
-                but = chaine(o, "but");
-                resultats.clear();
-                origine = ici;
-                for (JsonElement e : o.getAsJsonArray("actions")) {
-                    if (actions.size() < 4) actions.add(e.getAsJsonObject());
-                }
-                sauver();
+                NpcLlama.LOG.info("[cerveau] {} s : {}", duree, texte.replaceAll("\\s+", " "));
+                decider(serveur, j, ici, json(texte), repond, presse);
+                if (repond) aRepondre = false;
                 if (nouveaux >= 25) reflechir(serveur);
             } catch (RuntimeException e) {
-                NpcLlama.LOG.warn("[esprit] réponse illisible : {}", texte, e);
-                resultats.add("ta dernière réponse n'était pas un JSON valide");
+                NpcLlama.LOG.warn("[cerveau] pas de réponse utilisable après {} s : {}", duree, texte, e);
+                if (repond) {
+                    aRepondre = false;
+                    j.sendSystemMessage(Component.literal(pnj.getName().getString()
+                            + " n'arrive pas à répondre (vérifie que llama-server tourne)."));
+                }
             }
         }));
     }
+
+    /** Applique la décision : la parole, puis la tâche ou les gestes. */
+    private void decider(MinecraftServer serveur, ServerPlayer j, BlockPos ici, JsonObject o, boolean repond, boolean presse) {
+        pensee = chaine(o, "pensee");
+        String dire = Llama.nettoyer(chaine(o, "dire"), pnj.getName().getString());
+        if (dire.equalsIgnoreCase("SILENCE")) dire = "";
+        long maintenant = System.currentTimeMillis();
+        // Sans qu'on lui parle, elle ne monologue pas et ne radote pas.
+        if (!dire.isEmpty() && !repond
+                && ((!presse && maintenant - derniereParole < 25_000L) || Texte.estRepetition(dire, dernieresPhrases()))) {
+            dire = "";
+        }
+        if (!dire.isEmpty()) {
+            Cerveau.direDirect(serveur, pnj, j, dire);
+            derniereParole = maintenant;
+            vivre("Tu as dit : « " + dire + " »", 3);
+        }
+
+        String quoi = chaine(o, "tache").toLowerCase(Locale.ROOT);
+        String cible = chaine(o, "cible");
+        int n = 0;
+        try {
+            if (o.has("n")) n = o.get("n").getAsInt();
+        } catch (RuntimeException ignore) { }
+        if (!quoi.isEmpty() && !quoi.equals("aucune")) commencer(j, quoi, n, cible, repond);
+
+        if (tache == null && (quoi.isEmpty() || quoi.equals("aucune")) && o.has("gestes") && o.get("gestes").isJsonArray()) {
+            if (repond) { // il lui parle : la nouvelle décision remplace les anciens gestes
+                actions.clear();
+                action = null;
+            }
+            if (actions.isEmpty() && action == null) {
+                resultats.clear();
+                origine = ici;
+                for (JsonElement e : o.getAsJsonArray("gestes")) {
+                    if (actions.size() < 4 && e.isJsonObject()) actions.add(e.getAsJsonObject());
+                }
+                if (!actions.isEmpty()) but = pensee;
+            }
+        }
+        sauver();
+    }
+
+    // ---------- Tenir parole ----------
+
+    private void commencer(ServerPlayer j, String quoi, int n, String cible, boolean repond) {
+        boolean longue = List.of("bois", "pierre", "terre", "nourriture", "attaquer").contains(quoi);
+        if (tache != null && tache.type.equals(quoi) && longue) { // même promesse : on garde l'avancement
+            if (n > 0 && repond) tache.n = Math.min(64, n);
+            return;
+        }
+        // De sa propre initiative, elle ne casse pas une promesse en cours.
+        if (tache != null && !repond) return;
+        // Venir ou donner quelque chose n'est qu'une pause : la promesse reprend ensuite.
+        if (tache != null && (quoi.equals("venir") || quoi.equals("donner"))) {
+            tache.lancee = false;
+            if (quoi.equals("venir")) pnj.rejoindre(j);
+            else pnj.rendre(j, "donne-moi " + (cible.isBlank() ? "tout" : cible));
+            return;
+        }
+        if (tache != null) {
+            vivre("Tu as laissé tomber « " + decrire(tache) + " » pour autre chose.", 5);
+            tache = null;
+        }
+        actions.clear();
+        action = null;
+        cibleResolue = null;
+        switch (quoi) {
+            case "bois", "pierre", "terre", "nourriture", "attaquer" -> {
+                if (n <= 0) {
+                    Matcher m = NOMBRE.matcher(repond ? dernierMessage : "");
+                    n = m.find() ? Integer.parseInt(m.group(1)) : 8;
+                }
+                tache = new Tache(quoi, Math.min(64, n), j.getUUID(), System.currentTimeMillis());
+                tache.cible = cible;
+                pnj.abandonner();
+                vivre("Tu as promis : " + decrire(tache) + ".", 7);
+            }
+            case "suivre" -> {
+                pnj.abandonner();
+                pnj.suivre(j.getUUID(), false);
+            }
+            case "venir" -> pnj.rejoindre(j);
+            case "rester" -> pnj.rester();
+            case "explorer" -> pnj.explorer(j);
+            case "montrer" -> pnj.montrerLieu(j, cible);
+            case "donner" -> pnj.rendre(j, "donne-moi " + (cible.isBlank() ? "tout" : cible));
+            case "stop" -> pnj.abandonner();
+            default -> { }
+        }
+    }
+
+    private static Predicate<ItemStack> materiau(String type) {
+        return switch (type) {
+            case "bois" -> s -> s.is(ItemTags.LOGS);
+            case "pierre" -> s -> s.is(Items.COBBLESTONE) || s.is(Items.COBBLED_DEEPSLATE) || s.is(Items.STONE);
+            default -> s -> s.is(Items.DIRT) || s.is(Items.GRASS_BLOCK);
+        };
+    }
+
+    private boolean ramasse(String type) {
+        return type.equals("bois") || type.equals("pierre") || type.equals("terre");
+    }
+
+    private String decrire(Tache t) {
+        String quoi = switch (t.type) {
+            case "bois" -> "lui apporter " + t.n + " bûches";
+            case "pierre" -> "lui apporter " + t.n + " pierres";
+            case "terre" -> "lui apporter " + t.n + " blocs de terre";
+            case "nourriture" -> "lui trouver à manger";
+            default -> "combattre " + (t.cible.isBlank() ? "le monstre" : t.cible);
+        };
+        if (ramasse(t.type)) quoi += " (tu en as " + pnj.compter(materiau(t.type)) + ")";
+        long min = (System.currentTimeMillis() - t.debut) / 60_000L;
+        return min > 0 ? quoi + ", depuis " + min + " min" : quoi;
+    }
+
+    /** Fait avancer la promesse, sans redemander au modèle. */
+    private void tenir() {
+        Tache t = tache;
+        if (t == null) return;
+        ServerPlayer j = pnj.getServer().getPlayerList().getPlayer(t.joueur);
+        if (j == null || j.level() != pnj.level() || !j.isAlive()) return;
+        if (System.currentTimeMillis() - t.debut > 600_000L) {
+            echouer("tu n'as pas réussi en 10 minutes : " + decrire(t));
+            return;
+        }
+        if (ramasse(t.type)) {
+            Predicate<ItemStack> voulu = materiau(t.type);
+            int compte = pnj.compter(voulu);
+            if (compte >= t.n) {
+                livrer(j, t, voulu);
+                return;
+            }
+            if (pnj.corpsOccupe()) return;
+            if (!t.type.equals("bois") && pnj.distanceToSqr(j) > 24 * 24) { // on mine près de lui
+                pnj.rejoindre(j);
+                return;
+            }
+            if (t.lancee) t.echecs = compte > t.dernierCompte ? 0 : t.echecs + 1;
+            t.dernierCompte = compte;
+            if (t.echecs >= 3) {
+                echouer("tu ne trouves plus de quoi " + decrire(t));
+                return;
+            }
+            if (t.echecs > 0 && t.lancee) { // rien ici : elle va voir plus loin avant de réessayer
+                t.lancee = false;
+                pnj.explorer(j);
+                return;
+            }
+            t.lancee = true;
+            switch (t.type) {
+                case "bois" -> pnj.couperBois(j, false, false, Math.min(32, t.n - compte));
+                case "pierre" -> pnj.minerPierre(j, false);
+                default -> pnj.miner(j, false);
+            }
+            return;
+        }
+        // nourriture et combat : le corps sait quand c'est fini
+        if (!t.lancee) {
+            if (pnj.corpsOccupe()) return;
+            t.lancee = true;
+            if (t.type.equals("nourriture")) pnj.chercherNourriture(j, "donner");
+            else pnj.attaquer(j, t.cible.isBlank() ? "auto" : t.cible);
+        } else if (!pnj.corpsOccupe()) {
+            tache = null;
+            sauver();
+            evenement("Tu as terminé : " + decrire(t) + ". Vérifie ton sac avant d'annoncer un résultat.", true);
+        }
+    }
+
+    private void livrer(ServerPlayer j, Tache t, Predicate<ItemStack> voulu) {
+        if (pnj.distanceToSqr(j) > 20.0) {
+            if (!pnj.rejointDeja()) pnj.rejoindre(j);
+            return;
+        }
+        int donnes = pnj.donnerA(j, voulu, t.n);
+        tache = null;
+        String quoi = donnes + " " + (t.type.equals("bois") ? "bûches" : t.type.equals("pierre") ? "pierres" : "blocs de terre");
+        sauver();
+        evenement("Tu viens de donner " + quoi + " à " + j.getGameProfile().getName()
+                + " : ta promesse est tenue.", true);
+    }
+
+    private void echouer(String raison) {
+        tache = null;
+        pnj.abandonner();
+        sauver();
+        evenement("Abandon : " + raison + ". Dis-le-lui honnêtement.", true);
+    }
+
+    // ---------- Mémoire ----------
 
     /** De temps en temps, elle tire des conclusions de ce qu'elle a vécu : c'est ainsi qu'elle apprend tes goûts. */
     private void reflechir(MinecraftServer serveur) {
@@ -234,42 +560,72 @@ final class Esprit extends Goal {
         memoire.subList(Math.max(0, memoire.size() - 40), memoire.size()).forEach(s -> vecu.append("- ").append(s.texte()).append('\n'));
         Llama.demander(Reglages.config, List.of(new Llama.Message("user", "Voici ce que tu as vécu :\n" + vecu
                         + "\nQu'en retiens-tu ? Trois conclusions courtes (ses goûts, ce que tu ressens, tes projets), "
-                        + "séparées par « ; ». N'invente rien.")), pnj.getName().getString(), 300, 0.4)
+                        + "séparées par « ; ». N'invente rien.")), pnj.getName().getString(), 200, 0.4)
                 .whenComplete((texte, erreur) -> serveur.execute(() -> {
                     if (erreur == null) vivre("Tu as compris : " + texte, 9);
                 }));
     }
 
-    private String rappeler(String situation) {
-        Set<String> mots = new HashSet<>(Arrays.asList(situation.toLowerCase(Locale.ROOT).split("[^\\p{L}]+")));
-        mots.removeIf(m -> m.length() < 4);
-        int coupe = Math.max(0, memoire.size() - 15);
-        List<Souvenir> choisis = new ArrayList<>(memoire.subList(0, coupe).stream()
-                .sorted(Comparator.comparingDouble((Souvenir s) -> -(s.poids() * 2
-                        + Arrays.stream(s.texte().toLowerCase(Locale.ROOT).split("[^\\p{L}]+")).filter(mots::contains).count())))
-                .limit(10).toList());
-        choisis.sort(Comparator.comparingLong(Souvenir::quand));
-        choisis.addAll(memoire.subList(coupe, memoire.size()));
-        StringBuilder s = new StringBuilder();
-        for (Souvenir v : choisis) {
-            long min = (System.currentTimeMillis() - v.quand()) / 60_000L;
-            s.append("- (il y a ").append(min < 60 ? min + " min" : min / 60 + " h").append(") ").append(v.texte()).append('\n');
+    private List<String> dernieresPhrases() {
+        List<String> phrases = new ArrayList<>();
+        for (int i = memoire.size() - 1; i >= 0 && phrases.size() < 4; i--) {
+            String t = memoire.get(i).texte();
+            if (t.startsWith("Tu as dit : « ") && t.endsWith(" »")) phrases.add(t.substring(14, t.length() - 2));
         }
-        return s.length() == 0 ? "aucun, tu viens d'arriver\n" : s.toString();
+        return phrases;
+    }
+
+    /**
+     * Les moments importants, puis le journal récent. La fenêtre glisse par paliers de 10 et les heures sont
+     * fixes, pour que le début du texte reste identique d'une réflexion à l'autre.
+     */
+    private String rappeler() {
+        int coupe = Math.max(0, (memoire.size() - 14) / 10 * 10);
+        List<Souvenir> marquants = new ArrayList<>(memoire.subList(0, coupe).stream()
+                .filter(s -> s.poids() >= 6).toList());
+        if (marquants.size() > 8) marquants = marquants.subList(marquants.size() - 8, marquants.size());
+        DateTimeFormatter f = DateTimeFormatter.ofPattern("dd/MM HH:mm").withZone(ZoneId.systemDefault());
+        StringBuilder s = new StringBuilder("=== TES SOUVENIRS MARQUANTS ===\n");
+        if (marquants.isEmpty()) s.append("aucun pour l'instant\n");
+        for (Souvenir v : marquants) s.append("- ").append(v.texte()).append('\n');
+        s.append("=== TON JOURNAL RÉCENT ===\n");
+        for (Souvenir v : memoire.subList(coupe, memoire.size())) {
+            s.append(f.format(Instant.ofEpochMilli(v.quand()))).append(' ').append(v.texte()).append('\n');
+        }
+        return s.toString();
     }
 
     private String percevoir(ServerPlayer j) {
         BlockPos moi = pnj.blockPosition();
-        Map<Block, List<BlockPos>> vus = new LinkedHashMap<>();
-        BlockPos.betweenClosedStream(moi.offset(-8, -3, -8), moi.offset(8, 5, 8)).map(BlockPos::immutable)
-                .filter(p -> !pnj.level().getBlockState(p).isAir())
+        Map<Block, List<BlockPos>> utiles = new LinkedHashMap<>();
+        Map<Block, List<BlockPos>> autres = new LinkedHashMap<>();
+        BlockPos.betweenClosedStream(moi.offset(-14, -4, -14), moi.offset(14, 6, 14)).map(BlockPos::immutable)
+                .filter(p -> {
+                    BlockState bs = pnj.level().getBlockState(p);
+                    if (bs.isAir() || bs.getFluidState().isSource()) return false;
+                    String k = BuiltInRegistries.BLOCK.getKey(bs.getBlock()).getPath();
+                    return !k.equals("short_grass") && !k.equals("tall_grass") && !k.equals("fern")
+                            && !k.equals("large_fern") && !k.equals("dead_bush") && !k.endsWith("_leaves");
+                })
                 .sorted(Comparator.comparingDouble(p -> p.distSqr(moi)))
                 .forEach(p -> {
-                    List<BlockPos> l = vus.computeIfAbsent(pnj.level().getBlockState(p).getBlock(), b -> new ArrayList<>());
+                    Block b = pnj.level().getBlockState(p).getBlock();
+                    String k = BuiltInRegistries.BLOCK.getKey(b).getPath();
+                    Map<Block, List<BlockPos>> cible = estBlocUtile(k) ? utiles : autres;
+                    List<BlockPos> l = cible.computeIfAbsent(b, x -> new ArrayList<>());
                     if (l.size() < 3) l.add(p);
                 });
-        StringBuilder s = new StringBuilder(Vie.percevoir(j)).append("\nBlocs :");
-        vus.entrySet().stream().limit(25).forEach(e -> {
+        StringBuilder s = new StringBuilder(Vie.percevoir(j)).append("\nRessources proches :");
+        if (utiles.isEmpty()) {
+            s.append(" aucune dans 14 blocs");
+        } else {
+            utiles.entrySet().stream().limit(14).forEach(e -> {
+                s.append(' ').append(BuiltInRegistries.BLOCK.getKey(e.getKey()).getPath());
+                for (BlockPos p : e.getValue()) s.append(relDetail(p, moi));
+            });
+        }
+        s.append("\nAutres blocs :");
+        autres.entrySet().stream().limit(10).forEach(e -> {
             s.append(' ').append(BuiltInRegistries.BLOCK.getKey(e.getKey()).getPath());
             for (BlockPos p : e.getValue()) s.append(rel(p, moi));
         });
@@ -277,27 +633,153 @@ final class Esprit extends Goal {
         pnj.level().getEntitiesOfClass(LivingEntity.class, pnj.getBoundingBox().inflate(16),
                         e -> e != pnj && e != j && e.isAlive()).stream().limit(10)
                 .forEach(e -> s.append(' ').append(e.getName().getString()).append(rel(e.blockPosition(), moi)));
-        s.append("\n").append(j.getGameProfile().getName()).append(" (le joueur) est en ").append(rel(j.blockPosition(), moi));
+        s.append("\n").append(j.getGameProfile().getName()).append(" (le joueur) est en ").append(relDetail(j.blockPosition(), moi));
         s.append("\nDans ton sac : ").append(pnj.inventaire());
         return s.toString();
+    }
+
+    private static boolean estBlocUtile(String path) {
+        return path.endsWith("_log") || path.endsWith("_stem") || path.endsWith("_ore")
+                || path.equals("stone") || path.equals("cobblestone") || path.equals("coal_block")
+                || path.contains("berry") || path.equals("wheat") || path.equals("carrots")
+                || path.equals("potatoes") || path.equals("melon") || path.equals("pumpkin")
+                || path.equals("chest") || path.equals("barrel") || path.equals("crafting_table")
+                || path.equals("furnace") || path.equals("blast_furnace") || path.equals("smoker")
+                || path.endsWith("_bed");
     }
 
     private static String rel(BlockPos p, BlockPos moi) {
         return "(" + (p.getX() - moi.getX()) + "," + (p.getY() - moi.getY()) + "," + (p.getZ() - moi.getZ()) + ")";
     }
 
-    String pourPrompt() {
-        charger();
-        return (but.isEmpty() ? "" : "\nTon but à toi en ce moment : " + but)
-                + (pensee.isEmpty() ? "" : "\nCe que tu avais en tête : " + pensee)
-                + (memoire.isEmpty() ? "" : "\nCe que tu as vécu :\n" + rappeler(but));
+    private static String relDetail(BlockPos p, BlockPos moi) {
+        int dx = p.getX() - moi.getX();
+        int dy = p.getY() - moi.getY();
+        int dz = p.getZ() - moi.getZ();
+        int dist = (int) Math.round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+        String dir = Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? "E" : "O") : (dz >= 0 ? "S" : "N");
+        return "(" + dx + "," + dy + "," + dz + " " + dist + "m " + dir + ")";
+    }
+
+    private boolean estRate(BlockPos p) {
+        if (p == null) return false;
+        Long fin = blocsRates.get(p);
+        if (fin == null) return false;
+        if (System.currentTimeMillis() >= fin) {
+            blocsRates.remove(p);
+            return false;
+        }
+        return true;
+    }
+
+    private void noterRate(BlockPos p) {
+        if (p == null) return;
+        long maintenant = System.currentTimeMillis();
+        if (blocsRates.size() > 64) {
+            blocsRates.entrySet().removeIf(e -> maintenant >= e.getValue());
+        }
+        blocsRates.put(p.immutable(), maintenant + 30_000L);
+    }
+
+    private BlockPos chercherBlocProcheParNom(ServerLevel monde, String mot, int rayon) {
+        if (mot == null || mot.isBlank()) return null;
+        String propre = mot.toLowerCase(Locale.ROOT).trim();
+        if (propre.startsWith("minecraft:")) propre = propre.substring("minecraft:".length());
+        BlockPos moi = pnj.blockPosition();
+        BlockPos meilleur = null;
+        double dMin = Double.MAX_VALUE;
+        for (BlockPos p : BlockPos.betweenClosed(moi.offset(-rayon, -4, -rayon), moi.offset(rayon, 6, rayon))) {
+            if (estRate(p)) continue;
+            BlockState etat = monde.getBlockState(p);
+            if (etat.isAir()) continue;
+            String k = BuiltInRegistries.BLOCK.getKey(etat.getBlock()).getPath();
+            boolean match = k.equals(propre) || k.contains(propre)
+                    || ((propre.contains("arbre") || propre.contains("bois") || propre.contains("wood")) && k.endsWith("_log"))
+                    || ((propre.contains("pierre") || propre.contains("stone")) && (etat.is(BlockTags.BASE_STONE_OVERWORLD) || k.equals("cobblestone")));
+            if (match) {
+                double d2 = p.distSqr(moi);
+                if (d2 < dMin) {
+                    dMin = d2;
+                    meilleur = p.immutable();
+                }
+            }
+        }
+        return meilleur;
+    }
+
+    private BlockPos piedAccessible(ServerLevel monde, BlockPos cible) {
+        if (cible == null) return null;
+        BlockPos cur = cible;
+        for (int i = 0; i < 6; i++) {
+            BlockPos dessous = cur.below();
+            if (!monde.getBlockState(dessous).getCollisionShape(monde, dessous).isEmpty()
+                    && monde.getBlockState(cur).getCollisionShape(monde, cur).isEmpty()) {
+                return cur;
+            }
+            cur = dessous;
+        }
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos cote = cible.relative(d);
+            for (int dy = 1; dy >= -4; dy--) {
+                BlockPos test = cote.offset(0, dy, 0);
+                if (monde.getBlockState(test).getCollisionShape(monde, test).isEmpty()
+                        && monde.getBlockState(test.above()).getCollisionShape(monde, test.above()).isEmpty()
+                        && !monde.getBlockState(test.below()).getCollisionShape(monde, test.below()).isEmpty()) {
+                    return test.immutable();
+                }
+            }
+        }
+        return cible;
+    }
+
+    private BlockPos chercherBlocCassableProche(ServerLevel monde, BlockPos centre) {
+        BlockPos meilleurSolide = null;
+        double dMinSolide = Double.MAX_VALUE;
+        BlockPos meilleurFeuille = null;
+        double dMinFeuille = Double.MAX_VALUE;
+        for (BlockPos c : BlockPos.betweenClosed(centre.offset(-2, -2, -2), centre.offset(2, 3, 2))) {
+            if (estRate(c)) continue;
+            BlockState bs = monde.getBlockState(c);
+            if (bs.isAir() || bs.getDestroySpeed(monde, c) < 0 || (construit(bs) && !posesParElle.contains(c))) continue;
+            String k = BuiltInRegistries.BLOCK.getKey(bs.getBlock()).getPath();
+            boolean ressource = k.endsWith("_log") || k.endsWith("_ore") || bs.is(BlockTags.BASE_STONE_OVERWORLD)
+                    || bs.is(BlockTags.DIRT) || k.equals("cobblestone");
+            if (ressource) {
+                double d2 = c.distSqr(centre);
+                if (d2 < dMinSolide) {
+                    dMinSolide = d2;
+                    meilleurSolide = c.immutable();
+                }
+            } else if (k.endsWith("_leaves")) {
+                double d2 = c.distSqr(centre);
+                if (d2 < dMinFeuille) {
+                    dMinFeuille = d2;
+                    meilleurFeuille = c.immutable();
+                }
+            }
+        }
+        return meilleurSolide != null ? meilleurSolide : meilleurFeuille;
     }
 
     boolean protege(BlockPos p) { return posesParElle.contains(p); }
 
     // ---------- Agir ----------
 
-    @Override public boolean canUse() { return (action != null || !actions.isEmpty()) && pnj.disponible(); }
+    private boolean aUnGeste() { return action != null || !actions.isEmpty(); }
+
+    private ServerPlayer joueurTropLoin() {
+        if (tache != null || aUnGeste()
+                || !(pnj.level().getNearestPlayer(pnj, 64.0) instanceof ServerPlayer j) || j.isSpectator()) {
+            suitDeLoin = false;
+            return null;
+        }
+        double d = pnj.distanceToSqr(j);
+        if (d > 14 * 14) suitDeLoin = true;
+        else if (d < 5 * 5) suitDeLoin = false;
+        return suitDeLoin ? j : null;
+    }
+
+    @Override public boolean canUse() { return pnj.disponible() && (aUnGeste() || joueurTropLoin() != null); }
 
     @Override public boolean canContinueToUse() { return canUse(); }
 
@@ -309,9 +791,14 @@ final class Esprit extends Goal {
     public void tick() {
         if (action == null) {
             action = actions.poll();
+            cibleResolue = null;
             temps = 0;
             travail = 0;
-            if (action == null) return;
+            if (action == null) { // rien de prévu : elle ne le perd pas de vue
+                ServerPlayer j = joueurTropLoin();
+                if (j != null && pnj.tickCount % 20 == 0) pnj.getNavigation().moveTo(j, 1.0);
+                return;
+            }
         }
         temps++;
         String fini;
@@ -324,10 +811,14 @@ final class Esprit extends Goal {
         if (fini != null) {
             String quoi = chaine(action, "a") + " " + chaine(action, "objet") + " : " + fini;
             resultats.add(quoi);
-            NpcLlama.LOG.info("[esprit] {}", quoi);
+            NpcLlama.LOG.info("[cerveau] {}", quoi);
             if (!fini.equals("fait")) pnj.getNavigation().stop();
             pnj.noterActivite(quoi);
             action = null;
+            cibleResolue = null;
+            if (actions.isEmpty()) { // gestes finis : elle repense bientôt à la suite
+                prochainePensee = Math.min(prochainePensee, System.currentTimeMillis() + 5_000L);
+            }
         }
     }
 
@@ -341,13 +832,36 @@ final class Esprit extends Goal {
         int n = a.has("n") ? Math.max(1, Math.min(64, a.get("n").getAsInt())) : 1;
 
         BlockPos p = null;
-        if (a.has("x")) {
+        String vers = chaine(a, "vers");
+        boolean versBloc = !vers.isEmpty() && !vers.equalsIgnoreCase("joueur");
+        if (geste.equals("aller") && versBloc) {
+            if (cibleResolue == null || monde.getBlockState(cibleResolue).isAir() || estRate(cibleResolue)) {
+                cibleResolue = chercherBlocProcheParNom(monde, vers, 18);
+            }
+            p = cibleResolue;
+            if (p == null) {
+                derniereCibleAller = null;
+                return "introuvable près d'ici";
+            }
+            derniereCibleAller = p.immutable();
+        } else if (a.has("x")) {
             p = origine.offset(a.get("x").getAsInt(), a.get("y").getAsInt(), a.get("z").getAsInt());
             if (p.distSqr(origine) > 32 * 32) return "trop loin";
-            double portee = geste.equals("aller") ? 1.8 : 4.5;
+        }
+        if (geste.equals("casser") && derniereCibleAller != null
+                && !monde.getBlockState(derniereCibleAller).isAir() && !estRate(derniereCibleAller)
+                && (p == null || monde.getBlockState(p).isAir() || p.distSqr(derniereCibleAller) > 16)) {
+            p = derniereCibleAller;
+        }
+        if (p != null) {
+            BlockPos dest = (geste.equals("aller") || geste.equals("casser")) ? piedAccessible(monde, p) : p;
+            double portee = geste.equals("aller") ? 2.4 : 4.8;
             if (pnj.getEyePosition().distanceToSqr(Vec3.atCenterOf(p)) > portee * portee
-                    && pnj.position().distanceToSqr(Vec3.atBottomCenterOf(p)) > portee * portee) {
-                if (temps % 20 == 1 && !pnj.marcherVers(p, 1.0, geste.equals("aller") ? 0 : 2) && temps > 100) {
+                    && pnj.position().distanceToSqr(Vec3.atBottomCenterOf(dest)) > portee * portee) {
+                if (temps % 20 == 1 && !pnj.marcherVers(dest, 1.0, geste.equals("aller") ? 1 : 2) && temps > 100) {
+                    noterRate(p);
+                    if (p.equals(derniereCibleAller)) derniereCibleAller = null;
+                    if (geste.equals("aller")) cibleResolue = null;
                     return "pas de chemin";
                 }
                 return null;
@@ -428,7 +942,12 @@ final class Esprit extends Goal {
         switch (geste) {
             case "casser" -> {
                 if (!modifier) return "le monde ne se laisse pas modifier";
-                if (etat.isAir()) return "il n'y a rien";
+                if (etat.isAir()) {
+                    BlockPos voisin = chercherBlocCassableProche(monde, p);
+                    if (voisin == null) return "il n'y a rien";
+                    p = voisin;
+                    etat = monde.getBlockState(p);
+                }
                 if (etat.getDestroySpeed(monde, p) < 0 || (construit(etat) && !posesParElle.contains(p))) {
                     return "tu n'y touches pas";
                 }
@@ -442,6 +961,7 @@ final class Esprit extends Goal {
                 }
                 monde.destroyBlock(p, false);
                 posesParElle.remove(p);
+                if (p.equals(derniereCibleAller)) derniereCibleAller = null;
                 return "fait";
             }
             case "poser" -> {
@@ -613,7 +1133,7 @@ final class Esprit extends Goal {
         return prendreSi(s -> nomItem(s).equals(objet), n);
     }
 
-    private ItemStack prendreSi(java.util.function.Predicate<ItemStack> voulu, int n) {
+    private ItemStack prendreSi(Predicate<ItemStack> voulu, int n) {
         for (SimpleContainer c : pnj.poches()) {
             for (int i = 0; i < c.getContainerSize(); i++) {
                 if (!c.getItem(i).isEmpty() && voulu.test(c.getItem(i))) return c.removeItem(i, n);
@@ -644,6 +1164,11 @@ final class Esprit extends Goal {
                 String[] c = ligne.split("\t", 3);
                 if (c[0].equals("but") && c.length > 1) but = c[1];
                 else if (c[0].equals("pose")) posesParElle.add(BlockPos.of(Long.parseLong(c[1])));
+                else if (c[0].equals("tache")) {
+                    String[] t = ligne.split("\t", -1);
+                    tache = new Tache(t[1], Integer.parseInt(t[2]), UUID.fromString(t[3]), System.currentTimeMillis());
+                    tache.cible = t[4];
+                }
                 else if (c.length == 3) memoire.add(new Souvenir(Long.parseLong(c[0]), Integer.parseInt(c[1]), c[2]));
             }
         } catch (IOException | RuntimeException e) {
@@ -656,6 +1181,10 @@ final class Esprit extends Goal {
         List<String> lignes = new ArrayList<>();
         lignes.add("but\t" + but.replace('\n', ' '));
         posesParElle.forEach(p -> lignes.add("pose\t" + p.asLong()));
+        if (tache != null) {
+            lignes.add("tache\t" + tache.type + "\t" + tache.n + "\t" + tache.joueur + "\t"
+                    + tache.cible.replace('\t', ' ').replace('\n', ' '));
+        }
         memoire.forEach(s -> lignes.add(s.quand() + "\t" + s.poids() + "\t" + s.texte()));
         try {
             Path f = fichier(pnj.getServer(), Cerveau.cle(pnj));
@@ -667,12 +1196,17 @@ final class Esprit extends Goal {
     }
 
     void oublier() {
-        generation++;
+        annulerReflexion();
+        tache = null;
+        aRepondre = false;
+        evenement = null;
         memoire.clear();
         actions.clear();
         posesParElle.clear();
         action = null;
-        enReflexion = false;
+        cibleResolue = null;
+        derniereCibleAller = null;
+        blocsRates.clear();
         but = "";
         pensee = "";
     }

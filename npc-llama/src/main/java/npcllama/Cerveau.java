@@ -8,9 +8,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -193,6 +196,10 @@ public final class Cerveau {
             pnj.getLookControl().setLookAt(v, 30.0F, 30.0F);
         }
 
+        if (!dejaConnu && pnj.aSonPropreCerveau()) {
+            pnj.esprit.arrivee(joueur);
+            return;
+        }
         if (!dejaConnu) {
             if (!voisins.isEmpty()) {
                 // Rejoint un groupe : il salue, puis les autres réagissent au timing
@@ -227,6 +234,10 @@ public final class Cerveau {
         if (info != null) {
             ajouterSalon(new LigneChat("Info", "", pnj.getUUID(), false, info, maintenant, true));
         }
+        if (pnj.aSonPropreCerveau()) {
+            pnj.esprit.evenement(info != null ? info + " " + consigne : consigne, urgent);
+            return true;
+        }
         if (!urgent) {
             if (maintenant - dernierMessageJoueur < 6_000L) {
                 return false; // laisse la conversation joueur prioritaire
@@ -238,7 +249,7 @@ public final class Cerveau {
                 return false; // minimum 45 s de répit après son dernier message
             }
             if (dernierMessagePnj > dernierMessageJoueur && dernierMessagePnj > 0
-                    && maintenant - dernierMessagePnj < 75_000L) {
+                    && maintenant - dernierMessagePnj < 55_000L) {
                 return false; // elle vient de parler en dernier : laisse le joueur répondre
             }
         }
@@ -355,6 +366,9 @@ public final class Cerveau {
             boolean direct = ciblesDirectes.stream().anyMatch(c -> c.getUUID().equals(pnj.getUUID()));
             Etat e = obtenirEtat(pnj);
             e.joueur = joueur.getUUID();
+            if (pnj.aSonPropreCerveau()) {
+                continue; // déjà transmis à son cerveau par NpcLlama
+            }
             e.dernierTexteJoueur = ligneJoueur;
             e.evenement = null; // parler au joueur passe avant
             e.autresPnj.clear();
@@ -373,8 +387,19 @@ public final class Cerveau {
             }
 
             if (direct) {
+                Matcher mBois = Pattern.compile("\\b([1-9][0-9]?)\\s*(?:b[ûu]ches?|bois|troncs?)\\b", Pattern.CASE_INSENSITIVE).matcher(texte);
+                if (mBois.find()) {
+                    pnj.noterQuantiteBois(Integer.parseInt(mBois.group(1)));
+                }
                 if (pnj.demandeMontrerLieu(texte)) {
                     pnj.montrerLieu(joueur, texte);
+                } else if (pnj.demandeExplorer(texte)) {
+                    pnj.explorer(joueur);
+                }
+                if (!questionDeGroupe && !e.occupe && estAcquittementPur(texte, e, maintenant)) {
+                    NpcLlama.LOG.info("[chat] {} reste silencieuse (acquittement pur : « {} »)", pnj.getName().getString(), texte);
+                    e.dernierMessageEnvoye = maintenant;
+                    continue;
                 }
                 e.enAttenteReactionGroupe = false;
                 e.reactionArrivee = false;
@@ -433,6 +458,15 @@ public final class Cerveau {
     }
 
     private static void lancer(MinecraftServer serveur, Etat e, boolean autonome, String nomJoueur, boolean amorceLibre) {
+        if (e.pnj.aSonPropreCerveau()) { // Femme n'a qu'un cerveau : Esprit
+            e.declenchementProgramme = 0;
+            e.tourAutonome = false;
+            e.tourArrivee = false;
+            e.enAttenteReactionGroupe = false;
+            e.reactionGroupeJoueur = false;
+            e.reactionArrivee = false;
+            return;
+        }
         Reglages.Perso perso = Reglages.persos.get(e.pnj.getPerso());
         if (perso == null) {
             prevenir(serveur, e, "La personnalité « " + e.pnj.getPerso() + " » n'existe plus.");
@@ -503,10 +537,6 @@ public final class Cerveau {
             systeme += "\nTes souvenirs (sers-t'en naturellement quand c'est à propos, sans les réciter) : " + souvenirs;
         }
 
-        if (e.pnj.getPerso().equals("femme")) {
-            systeme += e.pnj.esprit.pourPrompt();
-        }
-
         String transcript = construireTranscript(e, e.debutRequete);
         String consigneFinale;
         if (e.tourArrivee) {
@@ -562,7 +592,7 @@ public final class Cerveau {
                     ? (e.dernierTexteJoueur != null ? e.dernierTexteJoueur : nomJoueur + " : ...")
                     : transcript;
             String noteSilence = e.autoriseSilence
-                    ? " Si le joueur confirme juste qu'on attend quelqu'un qui va arriver et qu'il vaut mieux rester silencieux pour laisser l'entrée se faire, réponds uniquement le mot exact SILENCE."
+                    ? " Si le joueur envoie juste un bref remerciement, acquittement, rire, ponctuation seule ou confirmation d'attente qui ne mérite pas de relance ni d'action, réponds uniquement le mot exact SILENCE."
                     : "";
             consigneFinale = base + contexteGroupe + "\n(Réponds directement à " + nomJoueur + " en gardant ta vraie personnalité. " + rythme + noteSilence + ")";
             e.entreeMemoire = (e.dernierTexteJoueur != null && !e.dernierTexteJoueur.isBlank())
@@ -596,6 +626,9 @@ public final class Cerveau {
         }
         consigneFinale += "\n(Ce que tu fais VRAIMENT : " + e.pnj.etat()
                 + ". Ne dis jamais avoir fait autre chose.)";
+        if (e.pnj.estEnExploration()) {
+            consigneFinale += "\n(Tu es en train d'ouvrir la voie devant le joueur : avance et commente ce qui est devant toi, ne dis jamais que tu te fiches du décor.)";
+        }
         e.questionEnvoyee = consigneFinale;
 
         List<Llama.Message> messages = new ArrayList<>();
@@ -888,8 +921,19 @@ public final class Cerveau {
                         List<Actions.Action> filtrees = etaitArrivee
                                 ? Actions.filtrerArrivee(actionsAExecuter)
                                 : actionsAExecuter;
+                        if (e.pnj.estEnExploration()) {
+                            filtrees = filtrees.stream()
+                                    .filter(a -> !"GESTE".equals(a.type()))
+                                    .toList();
+                        }
+                        String resumeActions = filtrees.stream()
+                                .map(a -> a.type() + "(" + a.cible() + "," + a.mode() + "," + a.lieu() + ")")
+                                .collect(Collectors.joining(", "));
+                        NpcLlama.LOG.info("[chat] {} actions=[{}]", nom, resumeActions);
                         ServerPlayer spAct = joueurPourAction == null ? null : serveur.getPlayerList().getPlayer(joueurPourAction);
                         e.pnj.executerActionsStructurees(spAct, filtrees);
+                    } else if (reponsePubliee.isEmpty()) {
+                        NpcLlama.LOG.info("[chat] {} -> SILENCE", nom);
                     }
                     e.tourAutonome = false;
                     e.tourArrivee = false;
@@ -1075,6 +1119,31 @@ public final class Cerveau {
             List<NpcEntity> proches = monde.getEntitiesOfClass(NpcEntity.class,
                     joueur.getBoundingBox().inflate(de),
                     n -> n.isAlive() && n.distanceToSqr(joueur) <= de * de);
+            if (proches.size() == 1) {
+                NpcEntity seul = proches.get(0);
+                if (seul.aSonPropreCerveau()) {
+                    continue;
+                }
+                Etat es = obtenirEtat(seul);
+                double attenteSolo = Math.max(45.0, Math.min(90.0, Reglages.config.initiative_secondes)) * 1000.0;
+                if (!es.occupe && es.declenchementProgramme == 0
+                        && maintenant - derniereActivite() >= attenteSolo
+                        && maintenant - dernierMessagePnj >= 60_000L) {
+                    long heureMonde = monde.getDayTime() % 24000L;
+                    String contexte = (heureMonde >= 12500L && heureMonde <= 23500L) ? "la nuit tombe"
+                            : (monde.isRaining() ? "il pleut autour de vous" : "la journée est calme");
+                    String etatJoueur = joueur.getFoodData().getFoodLevel() <= 10
+                            ? "le joueur semble avoir faim"
+                            : (joueur.getHealth() < 12.0F ? "le joueur semble blessé" : "le joueur est juste à côté");
+                    String consigneSolo = "Tu es seule avec " + joueur.getGameProfile().getName()
+                            + " et il y a un silence (" + contexte + ", " + etatJoueur + "). "
+                            + "Lance naturellement une courte remarque ou question sur le monde, votre base ou ce que vous devriez faire ensuite (1 phrase max).";
+                    if (evenement(serveur, joueur, seul, null, consigneSolo, true)) {
+                        return;
+                    }
+                }
+                continue;
+            }
             if (proches.size() < 2) {
                 continue;
             }
@@ -1231,18 +1300,52 @@ public final class Cerveau {
         return Texte.parleAuGroupe(texte);
     }
 
-    private static boolean peutResterSilencieux(String texte, Etat e, long maintenant) {
-        if (texte == null || texte.isBlank() || texte.length() > 45 || texte.contains("?")) {
+    private static final Set<String> ACQUITTEMENTS_PURS = Set.of(
+            "merci", "merci beaucoup", "ok", "okay", "ok ok", "d'accord", "daccord",
+            "parfait", "cool", "nice", "super", "top", "nickel", "sympa",
+            "haha", "hahaha", "mdr", "lol", "compris", "note", "noté"
+    );
+
+    private static boolean estAcquittementPur(String texte, Etat e, long maintenant) {
+        if (texte == null || texte.isBlank() || texte.contains("?")) {
             return false;
         }
-        if (e.dernierMessageEnvoye <= 0 || maintenant - e.dernierMessageEnvoye > 30_000L) {
+        if (e.dernierMessageEnvoye <= 0 || maintenant - e.dernierMessageEnvoye > 90_000L) {
             return false;
+        }
+        String propre = texte.trim().replaceAll("[.!?,;:…*\"«»]", "").replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
+        return ACQUITTEMENTS_PURS.contains(propre);
+    }
+
+    private static boolean peutResterSilencieux(String texte, Etat e, long maintenant) {
+        if (texte == null || texte.isBlank() || texte.length() > 45) {
+            return false;
+        }
+        if (e.dernierMessageEnvoye <= 0 || maintenant - e.dernierMessageEnvoye > 60_000L) {
+            return false;
+        }
+        String trim = texte.trim();
+        String propre = trim.replaceAll("[.!?,;:…*\"«»]", "").replaceAll("\\s+", " ").trim().toLowerCase(Locale.ROOT);
+        if (propre.isEmpty()) {
+            return true; // ponctuation seule : "?", "...", "!"
+        }
+        if (trim.contains("?")) {
+            return false;
+        }
+        if (ACQUITTEMENTS_PURS.contains(propre)
+                || propre.equals("oui") || propre.equals("ouais") || propre.equals("non")
+                || propre.equals("bien") || propre.equals("bon")
+                || propre.equals("tient") || propre.equals("tiens")
+                || propre.equals("voila") || propre.equals("voilà")
+                || propre.equals("je vois")) {
+            return true;
         }
         String t = texte.toLowerCase(Locale.ROOT);
         return t.contains("arrive") || t.contains("attends") || t.contains("attend")
                 || t.contains("bouge pas") || t.contains("deux sec") || t.contains("2 sec")
                 || t.contains("un instant") || t.contains("minute") || t.contains("j'invoque")
-                || t.contains("j'appelle");
+                || t.contains("j'appelle")
+                || trim.length() <= 22;
     }
 
     private static boolean estSilence(String texte) {

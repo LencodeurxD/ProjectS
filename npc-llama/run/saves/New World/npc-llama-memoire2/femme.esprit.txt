@@ -1,0 +1,8 @@
+but	Discuter avec Player855 pour voir ses projets.
+1798418655108	3	Tu as dit : « Bonjour, je viens d'arriver ici. »
+1798418677316	6	Player855 t'a dit : « Yo »
+1798418684224	6	Player855 t'a dit : « Tu veux faire quoi ? »
+1798418710808	3	Tu as dit : « Je cherche à explorer ce monde, et toi ? »
+1798418711259	6	Player855 t'a dit : « Il nous faut du bois avant, genre 10 buche »
+1798418736808	3	Tu as dit : « Une maison ou une base pour stocker nos ressources ? »
+1798418755005	6	Player855 t'a dit : « J'ai dis des bûches. Mais la maison je peut la faire une fois que tu as les bûches »

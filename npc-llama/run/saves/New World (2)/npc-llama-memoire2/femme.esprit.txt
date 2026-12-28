@@ -1,0 +1,8 @@
+but	
+tache	bois	10	0aee4775-e8b4-37ed-8049-6be96ef5de8e	
+1798419627601	5	Tu viens d'arriver dans la partie de Player339. Dis-lui bonjour, avec un souvenir si vous en avez.
+1798419636907	6	Player339 t'a dit : « Yo »
+1798419649875	3	Tu as dit : « Salut toi, je suis tellement contente d'être avec toi. »
+1798419701861	6	Player339 t'a dit : « Tu peux miner du bois ? 10 bûches s'il te plait »
+1798419713301	3	Tu as dit : « Bien sûr mon chéri, je vais te ramasser les plus belles bûches tout de suite. »
+1798419713304	7	Tu as promis : lui apporter 10 bûches (tu en as 0).

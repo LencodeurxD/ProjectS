@@ -147,6 +147,9 @@ public class NpcEntity extends PathfinderMob {
     private Mob proie;
     private int terreAMiner;
     private boolean terreInfinie;
+    private boolean minerPierre;
+    private boolean suitParCommande;
+    private long finSuivre;
     private int boisRestants;
     private boolean boisOrdreActif;
     private boolean boisInfini;
@@ -233,6 +236,20 @@ public class NpcEntity extends PathfinderMob {
     private BlockPos guideCible;
     private UUID guideJoueur;
     private String guideNom;
+
+    // Exploration persistante vers l'avant (quand le joueur dit "je te suis" / "montre la voie" / "explore")
+    private BlockPos explorerCible;
+    private BlockPos explorerDepart;
+    private double explorerDirX = 1.0;
+    private double explorerDirZ = 0.0;
+    private int explorerEtapes;
+    private int explorerDuree;
+    private int explorerRecalcul;
+    private UUID explorerJoueur;
+
+    // Quantité de bois demandée explicitement dans le chat (ex: "10 bûche")
+    private int derniereQuantiteBois;
+    private long heureQuantiteBois;
 
     // Gel absolu piloté EXACTEMENT par Cerveau.java
     private boolean ecritureChatActive;
@@ -473,6 +490,7 @@ public class NpcEntity extends PathfinderMob {
         goalSelector.addGoal(6, new EcrireChatGoal());      // 100 % figée pendant "est en train d'écrire..."
         goalSelector.addGoal(7, new GuiderJoueurGoal());    // amène le joueur à un VRAI repère (lac, arbre, coffre...)
         goalSelector.addGoal(7, new RejoindreJoueurGoal()); // revient/nage vers le joueur sur demande [VIENS] ou rappel
+        goalSelector.addGoal(7, new ExplorerGoal());        // ouvre la voie vers l'avant sans tourner en rond
         goalSelector.addGoal(8, new ArriveeJoueurGoal());   // regarde autour puis vers le joueur à l'apparition
         goalSelector.addGoal(9, new CouperBoisOrdreGoal()); // ordre explicite couper du bois (ponctuel ou continu)
         goalSelector.addGoal(9, new MinerGoal());           // ordre explicite miner de la terre (ponctuel ou continu)
@@ -482,7 +500,6 @@ public class NpcEntity extends PathfinderMob {
         goalSelector.addGoal(12, new SuivreGoal());         // ordre explicite /pnj suivre
         goalSelector.addGoal(13, new SocialAttenteGoal());  // attente naturelle après avoir parlé
         goalSelector.addGoal(13, esprit = new Esprit(this)); // Femme : ses propres décisions
-        goalSelector.addGoal(14, new VieLibre(this));       // Femme : vit sa vie quand rien n'est demandé
         goalSelector.addGoal(15, new ObjectifGoal());       // bois -> craft planches, exploration, fleurs, cadeaux
         goalSelector.addGoal(16, new EnnuiGoal());          // ramasse feuilles/herbe/objets en attendant
     }
@@ -512,9 +529,19 @@ public class NpcEntity extends PathfinderMob {
     }
 
     public void suivre(UUID joueur) {
+        suivre(joueur, true);
+    }
+
+    public void suivre(UUID joueur, boolean parCommande) {
         suit = joueur;
+        suitParCommande = joueur != null && parCommande;
+        finSuivre = (joueur != null && !parCommande) ? System.currentTimeMillis() + 55_000L : 0L;
         reste = false;
         guideCible = null;
+        if (joueur != null) {
+            explorerCible = null;
+            explorerJoueur = null;
+        }
         if (joueur == null) {
             arreterMouvement();
         }
@@ -525,9 +552,13 @@ public class NpcEntity extends PathfinderMob {
 
     public void rester() {
         suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
         reste = true;
         resteJoueurVu = false;
         guideCible = null;
+        explorerCible = null;
+        explorerJoueur = null;
         rejoindreJoueur = null;
         rejoindreTicks = 0;
         arreterMouvement();
@@ -551,7 +582,11 @@ public class NpcEntity extends PathfinderMob {
         abandonner();
         reste = false;
         suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
         guideCible = null;
+        explorerCible = null;
+        explorerJoueur = null;
         enAttenteReponse = false;
         if (mode == Mode.SOCIAL && !ecritureChatActive) changerMode(Mode.OBJECTIF);
         rejoindreJoueur = joueur.getUUID();
@@ -652,6 +687,100 @@ public class NpcEntity extends PathfinderMob {
         yBodyRotO = bodyYawEcriture;
     }
 
+    // ---------- Exploration active vers l'avant ("je te suis" / "montre la voie" / "va devant") ----------
+
+    public boolean estEnExploration() {
+        return explorerCible != null;
+    }
+
+    public void noterQuantiteBois(int q) {
+        if (q >= 1 && q <= 64) {
+            derniereQuantiteBois = q;
+            heureQuantiteBois = System.currentTimeMillis();
+        }
+    }
+
+    public boolean demandeExplorer(String texte) {
+        if (texte == null || texte.isBlank()) return false;
+        String t = texte.toLowerCase(Locale.ROOT);
+        if (t.matches("(?s).*(suis[- ]moi|viens derri[èe]re|reste l[àa]|arr[êe]te).*")) return false;
+        return t.matches("(?s).*(va devant|passe devant|pars devant|part devant|avance devant|montre(?:\\s+moi|-moi)?\\s+la\\s+voie|ouvre la voie|je te suis|guide[- ]moi|explore devant|on explore|partons devant|en avant).*");
+    }
+
+    public void explorer(ServerPlayer joueur) {
+        abandonner();
+        reste = false;
+        suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
+        guideCible = null;
+        rejoindreJoueur = null;
+        rejoindreTicks = 0;
+        enAttenteReponse = false;
+        if (mode == Mode.SOCIAL && !ecritureChatActive) changerMode(Mode.OBJECTIF);
+
+        Vec3 look = (joueur != null && distanceToSqr(joueur) <= 24.0 * 24.0) ? joueur.getLookAngle() : getLookAngle();
+        double lx = look.x;
+        double lz = look.z;
+        double len = Math.sqrt(lx * lx + lz * lz);
+        if (len < 0.05) {
+            double ang = random.nextDouble() * Math.PI * 2.0;
+            lx = Math.cos(ang);
+            lz = Math.sin(ang);
+        } else {
+            lx /= len;
+            lz /= len;
+        }
+        explorerDepart = blockPosition().immutable();
+        explorerDirX = lx;
+        explorerDirZ = lz;
+        explorerEtapes = 2;
+        explorerDuree = 0;
+        explorerRecalcul = 0;
+        explorerJoueur = joueur == null ? null : joueur.getUUID();
+        explorerCible = choisirEtapeExploration(explorerDirX, explorerDirZ, 28);
+        if (explorerCible == null) {
+            noter("tu ne trouves pas de terrain dégagé devant toi pour avancer");
+            return;
+        }
+        int dist = (int) Math.round(Math.sqrt(explorerCible.distSqr(blockPosition())));
+        activiteActuelle = "ouvre la voie vers l'avant (" + dist + " blocs)";
+        actionCourtTerme = activiteActuelle;
+        noter("tu ouvres activement la voie devant le joueur vers une nouvelle zone (environ " + dist + " blocs devant)");
+    }
+
+    private BlockPos choisirEtapeExploration(double dx, double dz, int distanceBase) {
+        Level lvl = level();
+        BlockPos moi = blockPosition();
+        double[] angles = {0.0, 0.52, -0.52, 1.05, -1.05};
+        int[] dists = {distanceBase, Math.max(18, distanceBase - 8), 16};
+        for (int dist : dists) {
+            for (double a : angles) {
+                double cos = Math.cos(a);
+                double sin = Math.sin(a);
+                double vx = dx * cos - dz * sin;
+                double vz = dx * sin + dz * cos;
+                int tx = moi.getX() + Mth.floor(vx * dist);
+                int tz = moi.getZ() + Mth.floor(vz * dist);
+                for (int dy = 12; dy >= -12; dy--) {
+                    int ty = moi.getY() + dy;
+                    BlockPos sol = new BlockPos(tx, ty - 1, tz);
+                    BlockPos pieds = new BlockPos(tx, ty, tz);
+                    BlockPos tete = new BlockPos(tx, ty + 1, tz);
+                    if (!lvl.getBlockState(sol).getCollisionShape(lvl, sol).isEmpty()
+                            && lvl.getBlockState(sol).getFluidState().isEmpty()
+                            && lvl.getBlockState(pieds).getCollisionShape(lvl, pieds).isEmpty()
+                            && lvl.getBlockState(pieds).getFluidState().isEmpty()
+                            && lvl.getBlockState(tete).getCollisionShape(lvl, tete).isEmpty()
+                            && pieds.distSqr(moi) >= 100.0) {
+                        return pieds.immutable();
+                    }
+                }
+            }
+        }
+        return moi.offset(Mth.floor(dx * 20), 0, Mth.floor(dz * 20)).immutable();
+    }
+
     // ---------- Guidage vers un VRAI lieu mémorisé (appelé par Cerveau.java) ----------
 
     public boolean demandeMontrerLieu(String texte) {
@@ -697,6 +826,8 @@ public class NpcEntity extends PathfinderMob {
         abandonner();
         reste = false;
         suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
         enAttenteReponse = false;
         guideCible = cible.immutable();
         guideJoueur = joueur.getUUID();
@@ -1247,6 +1378,10 @@ public class NpcEntity extends PathfinderMob {
         chasse = false;
         terreAMiner = 0;
         terreInfinie = false;
+        minerPierre = false;
+        suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
         boisOrdreActif = false;
         boisInfini = false;
         boisOrdreDuJoueur = false;
@@ -1254,6 +1389,8 @@ public class NpcEntity extends PathfinderMob {
         nourritureOrdreActif = false;
         nourritureDemandeur = null;
         guideCible = null;
+        explorerCible = null;
+        explorerJoueur = null;
         gesteExpressif = null;
         gesteExpressifTicks = 0;
         enAttenteReponse = false;
@@ -1313,9 +1450,12 @@ public class NpcEntity extends PathfinderMob {
         abandonner();
         reste = false;
         suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
         enAttenteReponse = false;
         demandeur = joueur.getUUID();
         resultat = null;
+        minerPierre = false;
         terreInfinie = continuerMax;
         terreAMiner = continuerMax ? 999 : TERRE_VOULUE;
         derniereTacheDemandee = "terre";
@@ -1323,25 +1463,55 @@ public class NpcEntity extends PathfinderMob {
         activiteActuelle = continuerMax ? "mine de la terre en continu" : "mine de la terre";
     }
 
+    public void minerPierre(ServerPlayer joueur, boolean continuerMax) {
+        if (joueur == null) return;
+        abandonner();
+        reste = false;
+        suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
+        enAttenteReponse = false;
+        demandeur = joueur.getUUID();
+        resultat = null;
+        minerPierre = true;
+        terreInfinie = continuerMax;
+        terreAMiner = continuerMax ? 999 : TERRE_VOULUE;
+        derniereTacheDemandee = "pierre";
+        hauteurDepart = blockPosition().getY();
+        activiteActuelle = continuerMax ? "mine de la pierre en continu" : "mine de la pierre";
+    }
+
     public void couperBois(ServerPlayer joueur, boolean continuerMax) {
         couperBois(joueur, continuerMax, true);
     }
 
     public void couperBois(ServerPlayer joueur, boolean continuerMax, boolean parJoueur) {
+        int quantite = 0;
+        if (derniereQuantiteBois > 0 && System.currentTimeMillis() - heureQuantiteBois < 25_000L) {
+            quantite = derniereQuantiteBois;
+        }
+        derniereQuantiteBois = 0;
+        couperBois(joueur, continuerMax, parJoueur, quantite);
+    }
+
+    public void couperBois(ServerPlayer joueur, boolean continuerMax, boolean parJoueur, int quantite) {
         if (joueur == null) return;
         abandonner();
         reste = false;
         suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
         enAttenteReponse = false;
         demandeur = joueur.getUUID();
         resultat = null;
         boisOrdreActif = true;
         boisInfini = continuerMax;
         boisOrdreDuJoueur = parJoueur;
-        boisRestants = continuerMax ? 999 : (1 + random.nextInt(2));
+        int nb = (quantite >= 1 && quantite <= 64) ? Math.min(32, quantite) : 4;
+        boisRestants = continuerMax ? 999 : nb;
         notifierPremierBois = parJoueur;
         derniereTacheDemandee = "bois";
-        activiteActuelle = continuerMax ? "coupe du bois en continu" : "court couper du bois";
+        activiteActuelle = continuerMax ? "coupe du bois en continu" : "coupe du bois (" + nb + " bûches)";
     }
 
     public void continuerTacheMax(ServerPlayer joueur) {
@@ -1374,6 +1544,8 @@ public class NpcEntity extends PathfinderMob {
         abandonner();
         reste = false;
         suit = null;
+        suitParCommande = false;
+        finSuivre = 0L;
         enAttenteReponse = false;
         resultat = null;
         nourritureOrdreActif = true;
@@ -1388,7 +1560,18 @@ public class NpcEntity extends PathfinderMob {
     /** Exécute une liste d'actions structurées comprises directement par le LLM (plus de regex rigides). */
     public void executerActionsStructurees(ServerPlayer joueur, List<Actions.Action> actions) {
         if (actions == null || actions.isEmpty()) return;
+        boolean tachePrincipale = actions.stream().anyMatch(a -> {
+            String t = a.type();
+            return "COLLECTER".equals(t) || "CHERCHER_NOURRITURE".equals(t)
+                    || "CONSTRUIRE_BASE".equals(t) || "ATTAQUER".equals(t) || "GUIDER".equals(t);
+        });
         for (Actions.Action act : actions) {
+            if (tachePrincipale && "DEPLACER".equals(act.type())) {
+                continue;
+            }
+            if (explorerCible != null && "GESTE".equals(act.type())) {
+                continue;
+            }
             switch (act.type()) {
                 case "STOP" -> abandonner();
                 case "CHERCHER_NOURRITURE" -> chercherNourriture(joueur, act.modeOuDefaut("donner"));
@@ -1400,6 +1583,12 @@ public class NpcEntity extends PathfinderMob {
                         chercherNourriture(joueur, "donner");
                     } else if (res.contains("terre") || res.contains("dirt")) {
                         if (joueur != null) miner(joueur, max);
+                    } else if (res.contains("pierre") || res.contains("roche") || res.contains("cobble")
+                            || res.contains("caillou") || res.contains("minerai") || res.contains("fer")
+                            || res.contains("charbon") || res.contains("stone") || res.contains("ore")) {
+                        if (joueur != null) minerPierre(joueur, max);
+                    } else if (res.contains("fleur")) {
+                        if (joueur != null) montrerLieu(joueur, "fleur");
                     } else {
                         if (joueur != null) couperBois(joueur, max, true);
                     }
@@ -1422,9 +1611,10 @@ public class NpcEntity extends PathfinderMob {
                 case "DEPLACER" -> {
                     String m = act.modeOuDefaut("rejoindre");
                     switch (m) {
-                        case "suivre" -> { if (joueur != null) suivre(joueur.getUUID()); }
+                        case "suivre" -> { if (joueur != null) suivre(joueur.getUUID(), false); }
                         case "rester" -> rester();
                         case "rejoindre" -> { if (joueur != null) rejoindre(joueur); }
+                        case "explorer" -> explorer(joueur);
                         default -> { }
                     }
                 }
@@ -1959,6 +2149,9 @@ public class NpcEntity extends PathfinderMob {
             action = terreInfinie
                     ? "tu mines de la terre en continu"
                     : "tu mines de la terre (" + (TERRE_VOULUE - terreAMiner) + "/" + TERRE_VOULUE + ")";
+        } else if (explorerCible != null) {
+            int dExp = (int) Math.round(Math.sqrt(explorerCible.distSqr(blockPosition())));
+            action = "tu ouvres la voie en explorant devant le joueur (encore ~" + dExp + " blocs)";
         } else if (guideCible != null) {
             action = "tu guides le joueur vers " + guideNom + " (réellement vu)";
         } else if (suit != null) {
@@ -2026,6 +2219,7 @@ public class NpcEntity extends PathfinderMob {
     }
 
     private void parlerSpontanement() {
+        if (aSonPropreCerveau()) return;
         long maintenant = System.currentTimeMillis();
         if (maintenant < prochainBavardageAuto || compteRendu != null || combatActif
                 || proie != null || !arriveeFaite || !accueilTermine || isInWater() || ecritureChatActive) {
@@ -2046,24 +2240,27 @@ public class NpcEntity extends PathfinderMob {
             consigne = "Tu construis une base pour " + sp.getGameProfile().getName()
                     + ". Pose une question courte et naturelle pour connaître son goût (ex : quel bois il préfère pour les murs/le toit).";
         }
-        // 2. Curiosité ou affection sincère quand loin du joueur et longtemps sans parler
-        else if ((emotion == Emotion.CURIOSITE || emotion == Emotion.AFFECTION)
-                && maintenant >= prochainQuestionnement
-                && maintenant - Cerveau.derniereActivite() > 110_000L) {
-            prochainQuestionnement = maintenant + 240_000L;
-            consigne = "Ça fait un moment que tu travailles de ton côté sans nouvelles de " + sp.getGameProfile().getName()
-                    + ". Ton émotion actuelle est " + emotion.name().toLowerCase(Locale.ROOT)
-                    + ". Demande-lui simplement et brièvement ce qu'il fait ou s'il a besoin de quelque chose.";
+        // 2. Initiative spontanée dès qu'il y a un vrai silence (peu importe l'émotion calme)
+        else if (maintenant >= prochainQuestionnement
+                && maintenant - Cerveau.derniereActivite() > 50_000L) {
+            prochainQuestionnement = maintenant + 95_000L;
+            long heureMonde = level().getDayTime() % 24000L;
+            String meteo = level().isRaining() ? "il pleut" : ((heureMonde >= 12500L && heureMonde <= 23500L) ? "il fait nuit" : "le temps est clair");
+            String etatJ = sp.getFoodData().getFoodLevel() <= 10 ? "tu remarques qu'il a peut-être faim"
+                    : (sp.getHealth() < 12.0F ? "il semble blessé" : "vous avancez tranquillement");
+            consigne = "Ça fait un petit moment que personne n'a parlé (" + meteo + ", " + etatJ + "). "
+                    + "Tu peux réagir naturellement à ce qui t'entoure, à votre base ou aux ressources avec "
+                    + sp.getGameProfile().getName() + " en 1 courte phrase.";
         } else {
-            prochainBavardageAuto = maintenant + 30_000L;
+            prochainBavardageAuto = maintenant + 20_000L;
             return;
         }
 
         if (Cerveau.evenement(sp.server, sp, this, null, consigne, true)) {
             if (cle != null) questionsDejaPosees.add(cle);
-            prochainBavardageAuto = maintenant + 95_000L;
+            prochainBavardageAuto = maintenant + 70_000L;
         } else {
-            prochainBavardageAuto = maintenant + 35_000L;
+            prochainBavardageAuto = maintenant + 25_000L;
         }
     }
 
@@ -2088,24 +2285,6 @@ public class NpcEntity extends PathfinderMob {
         }
         noter("tu as refusé sa demande : tu ne lui obéis pas");
         return false;
-    }
-
-    private void vieDeFemme() {
-        if (reste || proie != null || terreAMiner > 0 || guideCible != null) return;
-        Player j = suit != null ? level().getPlayerByUUID(suit) : level().getNearestPlayer(this, 32);
-        if (!(j instanceof ServerPlayer sp) || sp.isSpectator()) return;
-        long maintenant = System.currentTimeMillis();
-        boolean faim = sp.getFoodData().getFoodLevel() <= 14 && !sp.isCreative();
-        if (faim && maintenant >= prochaineChasse && !contient(cadeaux, NpcEntity::bonneNourriture)
-                && !contient(sac, NpcEntity::bonneNourriture)) {
-            prochaineChasse = maintenant + 25_000L;
-            Mob gibier = gibier();
-            if (gibier != null) {
-                proie = gibier;
-                chasse = true;
-                demandeur = sp.getUUID();
-            }
-        }
     }
 
     private void vieDeSukuna() {
@@ -2507,6 +2686,12 @@ public class NpcEntity extends PathfinderMob {
         if (isInWater()) ticksDansEau++;
         else ticksDansEau = 0;
 
+        // Un suivi lancé par le chat (non forcé par /pnj suivre) expire automatiquement après 55 s
+        if (suit != null && !suitParCommande && finSuivre > 0L && System.currentTimeMillis() >= finSuivre) {
+            suit = null;
+            finSuivre = 0L;
+        }
+
         // « Rester » se termine tout seul quand le joueur s'éloigne (plus de 16 blocs)
         if (reste) {
             if (level().getNearestPlayer(this, 16.0) != null) {
@@ -2566,7 +2751,6 @@ public class NpcEntity extends PathfinderMob {
             gererTorche();
             antiBlocage();
             if (estFemme()) {
-                vieDeFemme();
                 esprit.battement();
             }
             else if (estSukuna()) vieDeSukuna();
@@ -2607,7 +2791,10 @@ public class NpcEntity extends PathfinderMob {
         tag.putFloat("EmotionInt", intensiteEmotion);
         tag.putString("QuestionsPosees", String.join(",", questionsDejaPosees));
         if (baseCentre != null) tag.putLong("BaseCentre", baseCentre.asLong());
-        if (suit != null) tag.putUUID("Suit", suit);
+        if (suit != null) {
+            tag.putUUID("Suit", suit);
+            tag.putBoolean("SuitParCommande", suitParCommande);
+        }
     }
 
     @Override
@@ -2622,6 +2809,8 @@ public class NpcEntity extends PathfinderMob {
         accueilTermine = tag.contains("AccueilTermine") ? tag.getBoolean("AccueilTermine") : true;
         baseAutorisee = tag.getBoolean("BaseAutorisee");
         suit = tag.hasUUID("Suit") ? tag.getUUID("Suit") : null;
+        suitParCommande = suit != null && tag.contains("SuitParCommande") && tag.getBoolean("SuitParCommande");
+        finSuivre = (suit != null && !suitParCommande) ? System.currentTimeMillis() + 55_000L : 0L;
         cadeaux.fromTag(tag.getList("Cadeaux", 10), level().registryAccess());
         faveurs = tag.getInt("Faveurs");
         if (tag.contains("ButLong")) {
@@ -2690,6 +2879,44 @@ public class NpcEntity extends PathfinderMob {
 
     // ---------- Accès pour Esprit ----------
 
+    /** Femme est pilotée par un seul cerveau (Esprit) au lieu du chat + automatismes. */
+    boolean aSonPropreCerveau() { return estFemme(); }
+
+    /** Le corps est pris par une tâche ou un danger. */
+    boolean corpsOccupe() {
+        return boisOrdreActif || terreAMiner > 0 || nourritureOrdreActif || explorerCible != null
+                || rejoindreJoueur != null || proie != null || guideCible != null || combatActif || isInWater();
+    }
+
+    boolean rejointDeja() { return rejoindreJoueur != null; }
+
+    int compter(Predicate<ItemStack> voulu) {
+        int total = 0;
+        for (SimpleContainer c : poches()) {
+            for (int i = 0; i < c.getContainerSize(); i++) {
+                if (!c.getItem(i).isEmpty() && voulu.test(c.getItem(i))) total += c.getItem(i).getCount();
+            }
+        }
+        return total;
+    }
+
+    /** Met directement dans l'inventaire du joueur (ou à ses pieds s'il est plein). */
+    int donnerA(ServerPlayer j, Predicate<ItemStack> voulu, int combien) {
+        int reste = combien;
+        for (SimpleContainer c : poches()) {
+            ItemStack pile;
+            while (reste > 0 && !(pile = prendre(c, voulu, reste)).isEmpty()) {
+                reste -= pile.getCount();
+                j.getInventory().add(pile);
+                if (!pile.isEmpty()) j.drop(pile, false);
+            }
+        }
+        arreterMouvement();
+        getLookControl().setLookAt(j.getEyePosition());
+        swing(InteractionHand.MAIN_HAND);
+        return combien - reste;
+    }
+
     String butsActifs() {
         return goalSelector.getAvailableGoals().stream().filter(net.minecraft.world.entity.ai.goal.WrappedGoal::isRunning)
                 .map(g -> g.getGoal().getClass().getSimpleName()).collect(java.util.stream.Collectors.joining(","));
@@ -2697,7 +2924,7 @@ public class NpcEntity extends PathfinderMob {
 
     boolean disponible() {
         return estFemme() && arriveeFaite && !ecritureChatActive && !reste && suit == null && guideCible == null
-                && rejoindreJoueur == null && proie == null && terreAMiner == 0 && !boisOrdreActif
+                && explorerCible == null && rejoindreJoueur == null && proie == null && terreAMiner == 0 && !boisOrdreActif
                 && !nourritureOrdreActif && !combatActif && !isInWater();
     }
 
@@ -2751,15 +2978,21 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public void tick() {
+            BlockPos cible = guideCible;
+            if (cible == null || ecritureChatActive || duree >= 600) {
+                arreterMouvement();
+                return;
+            }
             duree++;
             Player j = guideJoueur == null ? null : level().getPlayerByUUID(guideJoueur);
-            double distCible = distanceToSqr(Vec3.atCenterOf(guideCible));
+            double distCible = distanceToSqr(Vec3.atCenterOf(cible));
             if (distCible <= 16.0) {
                 arreterMouvement();
-                getLookControl().setLookAt(guideCible.getX() + 0.5, guideCible.getY() + 0.5, guideCible.getZ() + 0.5);
+                getLookControl().setLookAt(cible.getX() + 0.5, cible.getY() + 0.5, cible.getZ() + 0.5);
                 if (j != null) {
+                    String nomLieu = (guideNom == null || guideNom.isBlank()) ? "ce lieu" : guideNom;
                     demandeur = j.getUUID();
-                    terminer("tu viens d'arriver devant " + guideNom + " avec le joueur", "est arrivée devant " + guideNom + ".");
+                    terminer("tu viens d'arriver devant " + nomLieu + " avec le joueur", "est arrivée devant " + nomLieu + ".");
                 }
                 guideCible = null;
                 return;
@@ -2772,7 +3005,7 @@ public class NpcEntity extends PathfinderMob {
             }
             if (--recalcul <= 0) {
                 recalcul = 14;
-                getNavigation().moveTo(guideCible.getX() + 0.5, guideCible.getY(), guideCible.getZ() + 0.5, 1.0);
+                getNavigation().moveTo(cible.getX() + 0.5, cible.getY(), cible.getZ() + 0.5, 1.0);
             }
         }
 
@@ -2797,8 +3030,13 @@ public class NpcEntity extends PathfinderMob {
         @Override public boolean requiresUpdateEveryTick() { return true; }
         @Override
         public void tick() {
+            UUID cibleId = rejoindreJoueur;
+            if (cibleId == null || ecritureChatActive || proie != null || rejoindreTicks <= 0) {
+                arreterMouvement();
+                return;
+            }
             rejoindreTicks--;
-            ServerPlayer j = ((ServerLevel) level()).getServer().getPlayerList().getPlayer(rejoindreJoueur);
+            ServerPlayer j = ((ServerLevel) level()).getServer().getPlayerList().getPlayer(cibleId);
             if (j == null || !j.isAlive() || j.level() != level()) {
                 rejoindreJoueur = null;
                 return;
@@ -2831,6 +3069,81 @@ public class NpcEntity extends PathfinderMob {
             rejoindreJoueur = null;
             rejoindreTicks = 0;
             if (!isInWater()) setPathfindingMalus(PathType.WATER, -1.0F);
+            arreterMouvement();
+        }
+    }
+
+    /** Explore résolument vers l'avant par grandes étapes en attendant le joueur s'il est loin derrière. */
+    private class ExplorerGoal extends Goal {
+        ExplorerGoal() { setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK)); }
+        @Override public boolean canUse() { return explorerCible != null && !ecritureChatActive && proie == null; }
+        @Override public boolean canContinueToUse() { return explorerCible != null && !ecritureChatActive && proie == null && explorerDuree < 1200; }
+        @Override public boolean requiresUpdateEveryTick() { return true; }
+
+        @Override
+        public void start() {
+            explorerRecalcul = 0;
+            setPose(Pose.STANDING);
+        }
+
+        @Override
+        public void tick() {
+            BlockPos cible = explorerCible;
+            if (cible == null || ecritureChatActive || proie != null || explorerDuree >= 1200) {
+                arreterMouvement();
+                return;
+            }
+            explorerDuree++;
+            Player j = explorerJoueur == null ? null : level().getPlayerByUUID(explorerJoueur);
+            if (j != null && distanceToSqr(j) > 15.0 * 15.0) {
+                arreterMouvement();
+                setSprinting(false);
+                getLookControl().setLookAt(j.getEyePosition());
+                return;
+            }
+            double distCibleSqr = distanceToSqr(Vec3.atCenterOf(cible));
+            if (distCibleSqr <= 20.25) {
+                if (--explorerEtapes > 0) {
+                    BlockPos prochaine = choisirEtapeExploration(explorerDirX, explorerDirZ, 28);
+                    explorerCible = prochaine;
+                    explorerRecalcul = 0;
+                    if (prochaine != null) {
+                        int d = (int) Math.round(Math.sqrt(prochaine.distSqr(blockPosition())));
+                        activiteActuelle = "continue d'ouvrir la voie (" + d + " blocs)";
+                    }
+                    return;
+                }
+                int parcouru = explorerDepart == null ? 0 : (int) Math.round(Math.sqrt(blockPosition().distSqr(explorerDepart)));
+                arreterMouvement();
+                setSprinting(false);
+                explorerCible = null;
+                explorerJoueur = null;
+                if (j != null) {
+                    demandeur = j.getUUID();
+                    terminer("tu as avancé d'environ " + parcouru + " blocs vers l'avant pour ouvrir la voie",
+                            "a avancé de " + parcouru + " blocs en explorant.");
+                }
+                return;
+            }
+            setSprinting(distCibleSqr > 100.0 && !isInWater());
+            if (--explorerRecalcul <= 0) {
+                explorerRecalcul = 14;
+                if (!getNavigation().moveTo(cible.getX() + 0.5, cible.getY(), cible.getZ() + 0.5, 1.0)) {
+                    BlockPos detour = choisirEtapeExploration(-explorerDirZ, explorerDirX, 22);
+                    if (detour != null && !detour.equals(cible)) {
+                        explorerCible = detour;
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void stop() {
+            setSprinting(false);
+            if (explorerDuree >= 1200) {
+                explorerCible = null;
+                explorerJoueur = null;
+            }
             arreterMouvement();
         }
     }
@@ -2880,6 +3193,10 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public void tick() {
+            if (joueur == null || !joueur.isAlive() || ecritureChatActive) {
+                arreterMouvement();
+                return;
+            }
             ticks++;
             arreterMouvement();
             // Deux brefs coups d'œil asymétriques (comme un joueur qui découvre la map), puis vers le joueur
@@ -3062,6 +3379,10 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public void tick() {
+            if (joueur == null || !joueur.isAlive() || ecritureChatActive) {
+                arreterMouvement();
+                return;
+            }
             setPose(Pose.STANDING);
             Vec3 oeil = joueur.getEyePosition();
             getLookControl().setLookAt(oeil.x, oeil.y, oeil.z, 22.0F, 18.0F);
@@ -3093,6 +3414,7 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public boolean canUse() {
+            if (aSonPropreCerveau()) return false;
             if (mode != Mode.OBJECTIF || ecritureChatActive || enAttenteReponse || reste || suit != null
                     || guideCible != null || proie != null || terreAMiner > 0 || boisOrdreActif || gesteExpressif != null || --pauseCourte > 0) return false;
             return choisirObjectif();
@@ -3778,6 +4100,7 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public boolean canUse() {
+            if (aSonPropreCerveau()) return false;
             if (mode != Mode.ENNUI || butLongTerme == ButLongTerme.CONSTRUIRE_BASE || ecritureChatActive || enAttenteReponse || reste || suit != null
                     || guideCible != null || proie != null || terreAMiner > 0 || --pause > 0) return false;
             if (System.currentTimeMillis() - debutMode > 12_000L) {
@@ -3856,6 +4179,10 @@ public class NpcEntity extends PathfinderMob {
         }
         @Override public boolean requiresUpdateEveryTick() { return true; }
         @Override public void tick() {
+            if (danger == null || !danger.isAlive()) {
+                arreterMouvement();
+                return;
+            }
             getLookControl().setLookAt(danger.getEyePosition());
             if (--recalcul <= 0) {
                 recalcul = 8;
@@ -3887,6 +4214,10 @@ public class NpcEntity extends PathfinderMob {
         @Override public void start() { recalcul = 0; }
         @Override public boolean requiresUpdateEveryTick() { return true; }
         @Override public void tick() {
+            if (cible == null || !cible.isAlive() || suit == null || ecritureChatActive) {
+                arreterMouvement();
+                return;
+            }
             getLookControl().setLookAt(cible.getEyePosition());
             double distSqr = distanceToSqr(cible);
             if (distSqr > 48 * 48 && cible.onGround()) {
@@ -4154,12 +4485,17 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public void tick() {
+            Geste gesteActif = gesteExpressif;
+            if (gesteActif == null || gesteExpressifTicks <= 0 || ecritureChatActive) {
+                arreterMouvement();
+                return;
+            }
             tick++;
             gesteExpressifTicks--;
             if (cible == null || !cible.isAlive()) {
                 cible = level().getNearestPlayer(NpcEntity.this, 24);
             }
-            switch (gesteExpressif) {
+            switch (gesteActif) {
                 case REGARDER_AUTOUR -> {
                     arreterMouvement();
                     setPose(Pose.STANDING);
@@ -4241,18 +4577,44 @@ public class NpcEntity extends PathfinderMob {
         @Override public boolean canUse() { return terreAMiner > 0; }
         @Override public boolean requiresUpdateEveryTick() { return true; }
         @Override public void start() { bloc = null; rates.clear(); }
+        private boolean estBlocPierreOuMinerai(BlockState etat) {
+            return etat.is(BlockTags.BASE_STONE_OVERWORLD)
+                    || etat.is(Blocks.COBBLESTONE)
+                    || etat.is(Blocks.GRAVEL)
+                    || etat.is(BlockTags.COAL_ORES)
+                    || etat.is(BlockTags.IRON_ORES)
+                    || etat.is(BlockTags.COPPER_ORES);
+        }
+        private boolean blocExpose(BlockPos p) {
+            return level().getBlockState(p.above()).getCollisionShape(level(), p.above()).isEmpty()
+                    || level().getBlockState(p.north()).getCollisionShape(level(), p.north()).isEmpty()
+                    || level().getBlockState(p.south()).getCollisionShape(level(), p.south()).isEmpty()
+                    || level().getBlockState(p.east()).getCollisionShape(level(), p.east()).isEmpty()
+                    || level().getBlockState(p.west()).getCollisionShape(level(), p.west()).isEmpty();
+        }
         private boolean bonBloc(BlockPos p) {
+            BlockState etat = level().getBlockState(p);
             BlockState dessus = level().getBlockState(p.above());
             Player j = demandeur == null ? null : level().getPlayerByUUID(demandeur);
-            return p.getY() >= hauteurDepart - 1 && !rates.contains(p)
-                    && level().getBlockState(p).is(BlockTags.DIRT)
-                    && dessus.getFluidState().isEmpty() && dessus.getCollisionShape(level(), p.above()).isEmpty()
-                    && !p.equals(blockPosition().below())
-                    && (j == null || !p.equals(j.blockPosition().below()));
+            if (rates.contains(p) || p.equals(blockPosition().below())
+                    || (j != null && p.equals(j.blockPosition().below()))) {
+                return false;
+            }
+            if (minerPierre) {
+                return p.getY() >= hauteurDepart - 2
+                        && estBlocPierreOuMinerai(etat)
+                        && etat.getFluidState().isEmpty()
+                        && blocExpose(p);
+            }
+            return p.getY() >= hauteurDepart - 1
+                    && etat.is(BlockTags.DIRT)
+                    && dessus.getFluidState().isEmpty() && dessus.getCollisionShape(level(), p.above()).isEmpty();
         }
         private BlockPos chercher() {
             BlockPos moi = blockPosition(); BlockPos meilleur = null;
-            for (BlockPos p : BlockPos.betweenClosed(moi.offset(-8, -2, -8), moi.offset(8, 2, 8))) {
+            int rx = minerPierre ? 12 : 8;
+            int ry = minerPierre ? 3 : 2;
+            for (BlockPos p : BlockPos.betweenClosed(moi.offset(-rx, -ry, -rx), moi.offset(rx, ry, rx))) {
                 if (bonBloc(p) && (meilleur == null || p.distSqr(moi) < meilleur.distSqr(moi))) meilleur = p.immutable();
             }
             return meilleur;
@@ -4260,13 +4622,15 @@ public class NpcEntity extends PathfinderMob {
         @Override public void tick() {
             if (terreAMiner <= 0) return;
             Player j = demandeur == null ? null : level().getPlayerByUUID(demandeur);
-            if (j == null || distanceToSqr(j) > 28 * 28) { terreAMiner = 0; return; }
+            if (j == null || distanceToSqr(j) > 28 * 28) { terreAMiner = 0; minerPierre = false; return; }
             if (bloc == null || !bonBloc(bloc)) {
                 oublierBloc(); bloc = chercher(); duree = 0;
                 if (bloc == null) {
                     int pris = TERRE_VOULUE - terreAMiner; terreAMiner = 0;
-                    terminer("tu n'as plus trouvé de terre ici, tu as miné " + pris + " blocs",
-                            "ne trouve plus de terre ici (" + pris + " blocs minés).");
+                    String mat = minerPierre ? "de pierre" : "de terre";
+                    minerPierre = false;
+                    terminer("tu n'as plus trouvé " + mat + " ici, tu as miné " + pris + " blocs",
+                            "ne trouve plus " + mat + " ici (" + pris + " blocs minés).");
                     return;
                 }
                 ItemStack outil = choisirOutilReelPour(level().getBlockState(bloc));
@@ -4298,19 +4662,23 @@ public class NpcEntity extends PathfinderMob {
             ServerLevel monde = (ServerLevel) level();
             monde.levelEvent(2001, bloc, Block.getId(etat));
             zonesButin.put(bloc.immutable(), System.currentTimeMillis() + 8_000L);
-            for (ItemStack butin : Block.getDrops(etat, monde, bloc, null)) Block.popResource(monde, bloc, butin);
+            ItemStack outilDrop = choisirOutilReelPour(etat);
+            for (ItemStack butin : Block.getDrops(etat, monde, bloc, null, NpcEntity.this, outilDrop)) Block.popResource(monde, bloc, butin);
             monde.destroyBlock(bloc, false);
             oublierBloc();
             if (terreInfinie) {
                 terreAMiner = 999;
-                if (!sac.canAddItem(new ItemStack(Items.DIRT))) {
-                    terreAMiner = 0; terreInfinie = false;
-                    terminer("ton inventaire est plein, tu as arrêté de miner de la terre",
+                if (!sac.canAddItem(new ItemStack(minerPierre ? Items.COBBLESTONE : Items.DIRT))) {
+                    String mat = minerPierre ? "de la pierre" : "de la terre";
+                    terreAMiner = 0; terreInfinie = false; minerPierre = false;
+                    terminer("ton inventaire est plein, tu as arrêté de miner " + mat,
                             "a son inventaire plein.");
                 }
             } else if (--terreAMiner == 0) {
-                terminer("tu viens de finir de miner " + TERRE_VOULUE + " blocs de terre, ils sont autour de toi ou dans ton sac",
-                        "a fini de miner " + TERRE_VOULUE + " blocs de terre.");
+                String mat = minerPierre ? "de pierre" : "de terre";
+                minerPierre = false;
+                terminer("tu viens de finir de miner " + TERRE_VOULUE + " blocs " + mat + ", ils sont autour de toi ou dans ton sac",
+                        "a fini de miner " + TERRE_VOULUE + " blocs " + mat + ".");
             }
         }
         private void oublierBloc() {
@@ -4533,6 +4901,10 @@ public class NpcEntity extends PathfinderMob {
         }
         @Override public boolean requiresUpdateEveryTick() { return true; }
         @Override public void tick() {
+            if (ennemi == null || !ennemi.isAlive()) {
+                arreterMouvement();
+                return;
+            }
             getLookControl().setLookAt(ennemi.getEyePosition());
             double distSqr = distanceToSqr(ennemi);
             if (--changeStrafe <= 0) { coteStrafe = -coteStrafe; changeStrafe = 22 + random.nextInt(14); }

@@ -76,8 +76,19 @@ public final class Llama {
     }
 
     /** Pensée de fond : annuler le résultat coupe la connexion, et le modèle s'arrête. */
-    static CompletableFuture<HttpResponse<String>> penser(Reglages.Config c, List<Message> messages, int jetons) {
-        JsonObject corps = construireCorps(c, messages, jetons, 0.85, c.slot_conscience, false);
+    static CompletableFuture<HttpResponse<String>> penser(Reglages.Config c, List<Message> messages, int jetons,
+            int slot, JsonObject schema) {
+        JsonObject corps = construireCorps(c, messages, jetons, 0.8, slot, false);
+        if (schema != null) {
+            JsonObject jsonSchema = new JsonObject();
+            jsonSchema.addProperty("name", "decision");
+            jsonSchema.addProperty("strict", true);
+            jsonSchema.add("schema", schema);
+            JsonObject format = new JsonObject();
+            format.addProperty("type", "json_schema");
+            format.add("json_schema", jsonSchema);
+            corps.add("response_format", format);
+        }
         HttpRequest.Builder requete = HttpRequest.newBuilder(URI.create(c.adresse + "/v1/chat/completions"))
                 .timeout(Duration.ofSeconds(120))
                 .header("Content-Type", "application/json")

@@ -1,6 +1,23 @@
-but	Trouver du bois près du joueur.
-1798412758823	3	Tu as dit : « Bonjour ! Tu peux m'aider ? »
-1798412776573	3	Tu as dit : « Tu as des outils pour couper du bois ? »
-1798412783949	6	Player644 t'a dit : « Je suis de retour ! ça va ? »
-1798412810650	6	Player644 t'a dit : « Tu veux faire quoi ? »
-1798412823928	6	Player644 t'a dit : « ok »
+but	Explorer le rivage devant le joueur.
+1798417713549	3	Tu as dit : « Bonjour, tu peux m'aider à explorer ? »
+1798417722888	6	Player628 t'a dit : « Bien sur. On récupère du bois ? »
+1798417768698	3	Tu as dit : « Je m'en occupe, je vais le prendre. »
+1798417853231	6	Player628 t'a dit : « J'imagine, tu as du bois ? Je t'ai vu rien miner pour l'instant »
+1798417872771	6	Player628 t'a dit : « ça fait genre 2 minutes »
+1798417915821	6	Player628 t'a dit : « J'aurais besoin de 10 bûche »
+1798418019761	6	Player628 t'a dit : « Tu as le bois ? »
+1798418051948	3	Tu as dit : « J'ai presque fini, une dernière bûche ! »
+1798418065607	6	Tu as offert 10 x Oak Log à Player628.
+1798418065649	3	Tu as dit : « Tiens, voilà tes dix bûches ! »
+1798418069238	6	Player628 t'a dit : « Merci »
+1798418085949	3	Tu as dit : « On continue l'exploration ? »
+1798418088513	6	Player628 t'a dit : « Ok »
+1798418092493	6	Player628 t'a dit : « Tu veux aller où ? »
+1798418115633	6	Player628 t'a dit : « Tu ne voulais pas explorer ? »
+1798418135585	6	Player628 t'a dit : « Va devant, je te suis »
+1798418157548	3	Tu as dit : « Regarde ce qu'il y a là-bas. »
+1798418166706	6	Player628 t'a dit : « On est revenu là où on était... »
+1798418190698	3	Tu as dit : « C'est étrange de voir ce décor à nouveau. »
+1798418201765	6	Player628 t'a dit : « Je te suis »
+1798418224582	6	Player628 t'a dit : « Tu montres la voie. Je te suis »
+1798418242982	6	Player628 t'a dit : « soupir »
