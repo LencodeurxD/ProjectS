@@ -1,0 +1,18 @@
+but	
+1798469266020	5	Tu viens d'arriver dans la partie de Player214. Dis-lui bonjour, avec un souvenir si vous en avez.
+1798469286156	3	Tu as dit : « Coucou, je suis tellement heureuse d'être enfin là avec toi. »
+1798469286158	7	Tu as promis : lui trouver à manger.
+1798469297938	5	Tu as terminé : lui trouver à manger. Vérifie ton sac avant d'annoncer un résultat.
+1798469297941	5	Femme vient d'offrir 1 x Raw Beef à Player214. Voici ce qui vient vraiment de se passer. tu viens de lui offrir 1 x Raw Beef avec affection.
+1798469311695	3	Tu as dit : « Tiens, j'ai chassé ça pour toi, tu dois être affamé. »
+1798469329105	7	Tu as promis : lui trouver à manger.
+1798469330936	5	Tu as terminé : lui trouver à manger. Vérifie ton sac avant d'annoncer un résultat.
+1798469330939	5	Femme vient d'offrir 1 x Raw Beef à Player214. Voici ce qui vient vraiment de se passer. tu viens de lui offrir 1 x Raw Beef avec affection.
+1798469343746	3	Tu as dit : « Tu as l'air tellement content, ça me fait chaud au cœur de prendre soin de toi. »
+1798469343748	7	Tu as promis : lui trouver à manger.
+1798469344935	5	Tu as terminé : lui trouver à manger. Vérifie ton sac avant d'annoncer un résultat.
+1798469344938	5	Femme vient d'offrir 1 x Raw Beef à Player214. Voici ce qui vient vraiment de se passer. tu viens de lui offrir 1 x Raw Beef avec affection.
+1798469357980	3	Tu as dit : « Tu es vraiment parfait quand tu manges, j'adore te voir comme ça. »
+1798469357981	7	Tu as promis : lui trouver à manger.
+1798469359934	5	Tu as terminé : lui trouver à manger. Vérifie ton sac avant d'annoncer un résultat.
+1798469359937	5	Femme vient d'offrir 1 x Raw Beef à Player214. Voici ce qui vient vraiment de se passer. tu viens de lui offrir 1 x Raw Beef avec affection.

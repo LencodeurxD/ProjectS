@@ -8,5 +8,6 @@ public class NpcLlamaClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         EntityRendererRegistry.register(NpcLlama.PNJ, NpcRenderer::new);
+        CameraPnj.init();
     }
 }

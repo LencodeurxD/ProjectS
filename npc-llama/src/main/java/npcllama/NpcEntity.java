@@ -246,6 +246,9 @@ public class NpcEntity extends PathfinderMob {
     private int explorerDuree;
     private int explorerRecalcul;
     private UUID explorerJoueur;
+    private boolean explorerPourTache;
+    private BlockPos explorerDernierePos;
+    private int explorerImmobileTicks;
 
     // Quantité de bois demandée explicitement dans le chat (ex: "10 bûche")
     private int derniereQuantiteBois;
@@ -541,6 +544,8 @@ public class NpcEntity extends PathfinderMob {
         if (joueur != null) {
             explorerCible = null;
             explorerJoueur = null;
+            explorerPourTache = false;
+            explorerImmobileTicks = 0;
         }
         if (joueur == null) {
             arreterMouvement();
@@ -559,6 +564,8 @@ public class NpcEntity extends PathfinderMob {
         guideCible = null;
         explorerCible = null;
         explorerJoueur = null;
+        explorerPourTache = false;
+        explorerImmobileTicks = 0;
         rejoindreJoueur = null;
         rejoindreTicks = 0;
         arreterMouvement();
@@ -587,6 +594,8 @@ public class NpcEntity extends PathfinderMob {
         guideCible = null;
         explorerCible = null;
         explorerJoueur = null;
+        explorerPourTache = false;
+        explorerImmobileTicks = 0;
         enAttenteReponse = false;
         if (mode == Mode.SOCIAL && !ecritureChatActive) changerMode(Mode.OBJECTIF);
         rejoindreJoueur = joueur.getUUID();
@@ -708,6 +717,15 @@ public class NpcEntity extends PathfinderMob {
     }
 
     public void explorer(ServerPlayer joueur) {
+        explorer(joueur, false);
+    }
+
+    /** Exploration rapide déclenchée par une tâche autonome : n'attend pas le joueur à 15 blocs. */
+    void explorerPourTache(ServerPlayer joueur) {
+        explorer(joueur, true);
+    }
+
+    private void explorer(ServerPlayer joueur, boolean pourTache) {
         abandonner();
         reste = false;
         suit = null;
@@ -719,7 +737,7 @@ public class NpcEntity extends PathfinderMob {
         enAttenteReponse = false;
         if (mode == Mode.SOCIAL && !ecritureChatActive) changerMode(Mode.OBJECTIF);
 
-        Vec3 look = (joueur != null && distanceToSqr(joueur) <= 24.0 * 24.0) ? joueur.getLookAngle() : getLookAngle();
+        Vec3 look = (!pourTache && joueur != null && distanceToSqr(joueur) <= 24.0 * 24.0) ? joueur.getLookAngle() : getLookAngle();
         double lx = look.x;
         double lz = look.z;
         double len = Math.sqrt(lx * lx + lz * lz);
@@ -732,14 +750,19 @@ public class NpcEntity extends PathfinderMob {
             lz /= len;
         }
         explorerDepart = blockPosition().immutable();
+        explorerDernierePos = explorerDepart;
         explorerDirX = lx;
         explorerDirZ = lz;
-        explorerEtapes = 2;
+        explorerEtapes = pourTache ? 1 : 2;
         explorerDuree = 0;
+        explorerImmobileTicks = 0;
         explorerRecalcul = 0;
+        explorerPourTache = pourTache;
         explorerJoueur = joueur == null ? null : joueur.getUUID();
-        explorerCible = choisirEtapeExploration(explorerDirX, explorerDirZ, 28);
+        explorerCible = choisirEtapeExploration(explorerDirX, explorerDirZ, pourTache ? 20 : 28);
         if (explorerCible == null) {
+            explorerPourTache = false;
+            explorerJoueur = null;
             noter("tu ne trouves pas de terrain dégagé devant toi pour avancer");
             return;
         }
@@ -1019,7 +1042,7 @@ public class NpcEntity extends PathfinderMob {
                 return false;
             }
         }
-        for (int dy = 1; dy <= 7; dy++) {
+        for (int dy = 1; dy <= 10; dy++) {
             BlockState haut = level().getBlockState(pos.above(dy));
             if (haut.is(BlockTags.LEAVES)) return true;
             if (!haut.is(BlockTags.LOGS)) break;
@@ -1160,20 +1183,34 @@ public class NpcEntity extends PathfinderMob {
 
     private BlockPos chercherArbreNaturel(int rayon) {
         BlockPos moi = blockPosition();
-        List<BlockPos> candidats = new ArrayList<>();
-        for (BlockPos p : BlockPos.betweenClosed(moi.offset(-rayon, -2, -rayon), moi.offset(rayon, 4, rayon))) {
+        // Une seule entrée par tronc (x, z) en gardant la bûche la plus basse : évite d'épuiser les essais sur un seul arbre inaccessible.
+        Map<Long, BlockPos> troncs = new HashMap<>();
+        int brut = 0;
+        for (BlockPos p : BlockPos.betweenClosed(moi.offset(-rayon, -6, -rayon), moi.offset(rayon, 8, rayon))) {
             if (estPositionBloquee(p) || !estBucheNaturelle(p)) continue;
             BlockState bas = level().getBlockState(p.below());
-            if (!bas.is(BlockTags.DIRT) && !bas.is(BlockTags.LOGS)) continue;
-            if (p.distSqr(moi) <= 4) continue;
-            candidats.add(p.immutable());
+            if (!bas.is(BlockTags.DIRT) && !bas.is(BlockTags.LOGS) && !bas.is(Blocks.MUD)
+                    && !bas.is(Blocks.MOSS_BLOCK) && !bas.is(Blocks.SAND) && !bas.is(Blocks.GRAVEL)
+                    && !bas.is(Blocks.CLAY) && !bas.is(Blocks.WATER)) continue;
+            brut++;
+            long cle = (((long) p.getX()) << 32) ^ (p.getZ() & 0xFFFFFFFFL);
+            BlockPos existant = troncs.get(cle);
+            if (existant == null || p.getY() < existant.getY()) {
+                troncs.put(cle, p.immutable());
+            }
         }
+        List<BlockPos> candidats = new ArrayList<>(troncs.values());
         candidats.sort(Comparator.comparingDouble(p -> p.distSqr(moi)));
         int essais = 0;
         for (BlockPos p : candidats) {
-            if (essais++ >= 6) break;
-            Path chemin = getNavigation().createPath(p, 1);
+            if (p.distSqr(moi) <= 12.25) return p; // arbre déjà à portée de main
+            if (essais++ >= 24) break;
+            Path chemin = getNavigation().createPath(p, 2);
             if (chemin != null && chemin.canReach()) return p;
+        }
+        if (boisOrdreActif) {
+            NpcLlama.LOG.info("[bois] aucun tronc atteignable (rayon={}, buches={}, troncs={}, essais={}, pos={})",
+                    rayon, brut, candidats.size(), essais, moi.toShortString());
         }
         return null;
     }
@@ -1310,27 +1347,33 @@ public class NpcEntity extends PathfinderMob {
             return;
         }
         String t = texte.toLowerCase(Locale.ROOT);
-        List<Integer> nommes = new ArrayList<>();
-        List<Integer> tous = new ArrayList<>();
-        for (int i = 0; i < sac.getContainerSize(); i++) {
-            ItemStack pile = sac.getItem(i);
-            if (pile.isEmpty()) continue;
-            tous.add(i);
-            if (t.contains(pile.getHoverName().getString().toLowerCase(Locale.ROOT))) nommes.add(i);
-        }
         boolean toutDemande = t.matches("(?s).*(tout|affaires|stuff|sac|trucs|choses|[çc]a|rends[- ]les|donne[- ]les).*")
                 || t.matches("(?s).*(rends?|redonne)[- ](moi|nous)\\W*");
-        List<Integer> aRendre = !nommes.isEmpty() ? nommes : toutDemande ? tous : List.of();
-        if (aRendre.isEmpty()) {
-            noter(tous.isEmpty() ? "ton sac est vide, tu n'as rien à donner" : "tu n'as pas donné : tu n'as pas trouvé ça dans ton sac");
+        List<ItemStack> donnees = new ArrayList<>();
+        for (SimpleContainer c : poches()) { // vérifie sac ET cadeaux (butin de chasse inclus)
+            List<Integer> nommes = new ArrayList<>();
+            List<Integer> tous = new ArrayList<>();
+            for (int i = 0; i < c.getContainerSize(); i++) {
+                ItemStack pile = c.getItem(i);
+                if (pile.isEmpty()) continue;
+                tous.add(i);
+                if (t.contains(pile.getHoverName().getString().toLowerCase(Locale.ROOT))) nommes.add(i);
+            }
+            List<Integer> aRendre = !nommes.isEmpty() ? nommes : toutDemande ? tous : List.of();
+            for (int i : aRendre) {
+                ItemStack pile = c.removeItemNoUpdate(i);
+                if (!pile.isEmpty()) {
+                    donnees.add(pile.copy());
+                    joueur.getInventory().add(pile);
+                    if (!pile.isEmpty()) joueur.drop(pile, false);
+                }
+            }
+            if (!aRendre.isEmpty()) c.setChanged();
+        }
+        if (donnees.isEmpty()) {
+            noter("ton sac et tes cadeaux sont vides : tu n'as rien donné à " + joueur.getGameProfile().getName());
             return;
         }
-        for (int i : aRendre) {
-            ItemStack pile = sac.removeItemNoUpdate(i);
-            joueur.getInventory().add(pile);
-            if (!pile.isEmpty()) joueur.drop(pile, false);
-        }
-        sac.setChanged();
         arreterMouvement();
         getLookControl().setLookAt(joueur.getEyePosition());
         swing(InteractionHand.MAIN_HAND);
@@ -1391,6 +1434,8 @@ public class NpcEntity extends PathfinderMob {
         guideCible = null;
         explorerCible = null;
         explorerJoueur = null;
+        explorerPourTache = false;
+        explorerImmobileTicks = 0;
         gesteExpressif = null;
         gesteExpressifTicks = 0;
         enAttenteReponse = false;
@@ -1678,8 +1723,17 @@ public class NpcEntity extends PathfinderMob {
         }
     }
 
+    /** Permet à Esprit de lancer un geste expressif complet (sautiller, sneak, regarder autour, double crouch). */
+    void lancerGeste(Geste g, ServerPlayer joueur, int dureeTicks) {
+        lancerGesteExpressif(g, joueur, dureeTicks);
+    }
+
+    boolean faitGeste() {
+        return gesteExpressif != null && gesteExpressifTicks > 0;
+    }
+
     private void lancerGesteExpressif(Geste g, ServerPlayer joueur, int dureeTicks) {
-        if (ecritureChatActive || combatActif || proie != null || boisOrdreActif || terreAMiner > 0) return;
+        if (ecritureChatActive || combatActif || proie != null || boisOrdreActif || terreAMiner > 0 || explorerCible != null) return;
         gesteExpressif = g;
         gesteExpressifJoueur = joueur == null ? null : joueur.getUUID();
         gesteExpressifTicks = dureeTicks;
@@ -3073,33 +3127,72 @@ public class NpcEntity extends PathfinderMob {
         }
     }
 
-    /** Explore résolument vers l'avant par grandes étapes en attendant le joueur s'il est loin derrière. */
+    /** Explore résolument vers l'avant sans jamais rester figée indéfiniment (ni en tâche autonome, ni si le joueur est loin). */
     private class ExplorerGoal extends Goal {
+        private int maxTicks() { return explorerPourTache ? 400 : 800; }
+
         ExplorerGoal() { setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK)); }
         @Override public boolean canUse() { return explorerCible != null && !ecritureChatActive && proie == null; }
-        @Override public boolean canContinueToUse() { return explorerCible != null && !ecritureChatActive && proie == null && explorerDuree < 1200; }
+        @Override public boolean canContinueToUse() { return explorerCible != null && !ecritureChatActive && proie == null && explorerDuree < maxTicks(); }
         @Override public boolean requiresUpdateEveryTick() { return true; }
 
         @Override
         public void start() {
             explorerRecalcul = 0;
+            explorerImmobileTicks = 0;
+            explorerDernierePos = blockPosition().immutable();
             setPose(Pose.STANDING);
+        }
+
+        private void terminerExploration() {
+            explorerCible = null;
+            explorerJoueur = null;
+            explorerPourTache = false;
+            explorerImmobileTicks = 0;
+            explorerDernierePos = null;
+            setSprinting(false);
+            arreterMouvement();
         }
 
         @Override
         public void tick() {
             BlockPos cible = explorerCible;
-            if (cible == null || ecritureChatActive || proie != null || explorerDuree >= 1200) {
-                arreterMouvement();
+            if (cible == null || ecritureChatActive || proie != null || explorerDuree >= maxTicks()) {
+                terminerExploration();
                 return;
             }
             explorerDuree++;
             Player j = explorerJoueur == null ? null : level().getPlayerByUUID(explorerJoueur);
-            if (j != null && distanceToSqr(j) > 15.0 * 15.0) {
+            // Attente du joueur UNIQUEMENT en exploration guidée (jamais en collecte autonome), et max 7 s avant de relâcher.
+            if (!explorerPourTache && j != null && distanceToSqr(j) > 15.0 * 15.0) {
                 arreterMouvement();
                 setSprinting(false);
                 getLookControl().setLookAt(j.getEyePosition());
+                if (++explorerImmobileTicks >= 140) {
+                    terminerExploration();
+                    noter("tu as arrêté d'avancer parce que " + j.getName().getString() + " était trop loin derrière");
+                }
                 return;
+            }
+            // Détection de blocage : si elle ne progresse plus pendant 4 s, tente un détour ; après 8 s, libère le corps.
+            BlockPos maintenantPos = blockPosition();
+            if (explorerDernierePos == null || maintenantPos.distSqr(explorerDernierePos) >= 4.0) {
+                explorerDernierePos = maintenantPos.immutable();
+                explorerImmobileTicks = 0;
+            } else {
+                explorerImmobileTicks++;
+                if (explorerImmobileTicks == 80) {
+                    BlockPos detour = choisirEtapeExploration(-explorerDirZ, explorerDirX, explorerPourTache ? 18 : 22);
+                    if (detour != null && !detour.equals(cible)) {
+                        explorerCible = detour;
+                        explorerRecalcul = 0;
+                        cible = detour;
+                    }
+                } else if (explorerImmobileTicks >= 160) {
+                    terminerExploration();
+                    noter("tu n'as pas réussi à contourner l'obstacle en explorant");
+                    return;
+                }
             }
             double distCibleSqr = distanceToSqr(Vec3.atCenterOf(cible));
             if (distCibleSqr <= 20.25) {
@@ -3114,11 +3207,9 @@ public class NpcEntity extends PathfinderMob {
                     return;
                 }
                 int parcouru = explorerDepart == null ? 0 : (int) Math.round(Math.sqrt(blockPosition().distSqr(explorerDepart)));
-                arreterMouvement();
-                setSprinting(false);
-                explorerCible = null;
-                explorerJoueur = null;
-                if (j != null) {
+                boolean etaitPourTache = explorerPourTache;
+                terminerExploration();
+                if (!etaitPourTache && j != null) {
                     demandeur = j.getUUID();
                     terminer("tu as avancé d'environ " + parcouru + " blocs vers l'avant pour ouvrir la voie",
                             "a avancé de " + parcouru + " blocs en explorant.");
@@ -3129,7 +3220,7 @@ public class NpcEntity extends PathfinderMob {
             if (--explorerRecalcul <= 0) {
                 explorerRecalcul = 14;
                 if (!getNavigation().moveTo(cible.getX() + 0.5, cible.getY(), cible.getZ() + 0.5, 1.0)) {
-                    BlockPos detour = choisirEtapeExploration(-explorerDirZ, explorerDirX, 22);
+                    BlockPos detour = choisirEtapeExploration(-explorerDirZ, explorerDirX, explorerPourTache ? 18 : 22);
                     if (detour != null && !detour.equals(cible)) {
                         explorerCible = detour;
                     }
@@ -3139,12 +3230,7 @@ public class NpcEntity extends PathfinderMob {
 
         @Override
         public void stop() {
-            setSprinting(false);
-            if (explorerDuree >= 1200) {
-                explorerCible = null;
-                explorerJoueur = null;
-            }
-            arreterMouvement();
+            terminerExploration();
         }
     }
 
@@ -4312,7 +4398,7 @@ public class NpcEntity extends PathfinderMob {
         }
     }
 
-    /** Ordre explicite de couper du bois : court vers l'arbre, mine, signale la bûche dans l'inventaire et enchaîne si demandé. */
+    /** Ordre explicite de couper du bois : balaie d'abord du regard pour voir un vrai arbre, puis court vers lui et coupe. */
     private class CouperBoisOrdreGoal extends Goal {
         private BlockPos bloc;
         private int coups;
@@ -4320,6 +4406,8 @@ public class NpcEntity extends PathfinderMob {
         private int tempsCasse = 22;
         private int buchesCoupees;
         private int echecsRecherche;
+        private int sweepTicks;
+        private float yawBaseSweep;
 
         CouperBoisOrdreGoal() { setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK)); }
 
@@ -4334,6 +4422,8 @@ public class NpcEntity extends PathfinderMob {
             recalcul = 0;
             buchesCoupees = 0;
             echecsRecherche = 0;
+            sweepTicks = 0;
+            yawBaseSweep = getYHeadRot();
             setPose(Pose.STANDING);
         }
 
@@ -4364,32 +4454,44 @@ public class NpcEntity extends PathfinderMob {
                 oublierBloc();
                 bloc = trouverProchainArbre();
                 if (bloc == null) {
-                    if (++echecsRecherche > 4) {
+                    // Balayage visuel humain en 4 directions (avant, droite, arrière, gauche) avant d'abandonner.
+                    if (esprit != null && sweepTicks < 56) {
+                        arreterMouvement();
+                        int etape = sweepTicks / 14;
+                        float yaw = yawBaseSweep + etape * 90.0F;
+                        float rad = yaw * Mth.DEG_TO_RAD;
+                        getLookControl().setLookAt(getX() - Mth.sin(rad) * 12.0, getEyeY() + 0.4, getZ() + Mth.cos(rad) * 12.0, 34.0F, 22.0F);
+                        sweepTicks++;
+                        return;
+                    }
+                    if (++echecsRecherche > 2) {
                         int totalFin = compterItemTag(sac, ItemTags.LOGS);
                         boolean etaitOrdre = boisOrdreDuJoueur;
                         boisOrdreActif = false;
                         boisInfini = false;
+                        NpcLlama.LOG.info("[bois] aucun arbre vu après balayage 360° en {}", blockPosition().toShortString());
                         if (etaitOrdre && buchesCoupees == 0) {
-                            terminer("tu ne vois pas d'arbre accessible tout près d'ici",
-                                    "ne trouve pas d'arbre tout près.");
+                            terminer("tu ne vois aucun arbre autour de toi après avoir regardé partout",
+                                    "ne voit pas d'arbre autour d'elle.");
                         } else if (buchesCoupees == 0) {
-                            noter("tu ne vois pas d'arbre accessible tout près d'ici");
+                            noter("tu ne vois aucun arbre autour de toi après avoir regardé partout");
                         } else {
-                            noter("tu n'as plus d'arbre accessible tout près (" + totalFin + " bûches dans ton inventaire)");
+                            noter("tu ne vois plus d'autre arbre autour de toi (" + totalFin + " bûches dans ton inventaire)");
                         }
                     }
                     return;
                 }
+                sweepTicks = 0;
                 echecsRecherche = 0;
                 recalcul = 0;
             }
             double distSqr = distanceToSqr(Vec3.atCenterOf(bloc));
-            if (distSqr > 15.0) {
+            if (distSqr > 16.0) {
                 setPose(Pose.STANDING);
                 setSprinting(distSqr > 20.0);
                 if (getNavigation().isDone() || --recalcul <= 0) {
                     recalcul = 28;
-                    if (!allerVers(bloc.getX() + 0.5, bloc.getY(), bloc.getZ() + 0.5, 1.0, 1)) {
+                    if (!allerVers(bloc.getX() + 0.5, bloc.getY(), bloc.getZ() + 0.5, 1.0, 2)) {
                         bloquerPositionCourante(25_000L);
                         oublierBloc();
                     }
@@ -4515,6 +4617,7 @@ public class NpcEntity extends PathfinderMob {
                         Vec3 oeil = cible.getEyePosition();
                         getLookControl().setLookAt(oeil.x, oeil.y, oeil.z, 24.0F, 20.0F);
                     }
+                    // Tourner la tête fait réellement pivoter sa caméra OpenGL continue (CameraPnj).
                 }
                 case SAUTILLER -> {
                     setPose(Pose.STANDING);

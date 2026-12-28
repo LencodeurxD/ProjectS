@@ -1,0 +1,198 @@
+--- a/npc-llama/src/main/java/npcllama/Esprit.java
++++ b/npc-llama/src/main/java/npcllama/Esprit.java
+@@ -103,6 +103,17 @@
+     private final Deque<JsonObject> actions = new ArrayDeque<>();
+     private final List<String> resultats = new ArrayList<>();
+     private final Set<BlockPos> posesParElle = new HashSet<>();
++    private static final class Projet {
++        String titre;
++        final int totalEtapes;
++        BlockPos ancre = BlockPos.ZERO;
++        Projet(String titre, int totalEtapes) {
++            this.titre = titre;
++            this.totalEtapes = Math.max(1, totalEtapes);
++        }
++    }
++    private Projet projet;
++    private JsonObject planAnticipe;
+     private Tache tache;
+     private String but = "";
+     private String pensee = "";
+@@ -118,7 +129,7 @@
+     private int generation;
+     private int nouveaux;
+     private long derniereParole;
+-    private long prochainePensee = System.currentTimeMillis() + 15_000L;
++    private long prochainePensee = System.currentTimeMillis() + 2_500L;
+ 
+     private boolean nuit, pluie, joueurMal;
+ 
+@@ -159,12 +170,16 @@
+ 
+         if (enReflexion) return;
+         long maintenant = System.currentTimeMillis();
++        // Réflexion en avance : prépare la suite pendant le dernier geste sans figer le corps.
++        boolean bientotLibre = tache == null
++                && actions.size() <= 1
++                && planAnticipe == null
++                && pnj.disponible();
+         if (aRepondre) {
+-            if (maintenant >= prochainePensee) penser(j);
++            penser(j);
+         } else if (evenement != null) {
+             if (evenementPresse || maintenant - derniereParole > 6_000L) penser(j);
+-        } else if (tache == null && actions.isEmpty() && action == null && pnj.disponible()
+-                && maintenant >= prochainePensee) {
++        } else if (bientotLibre && maintenant >= prochainePensee) {
+             penser(j);
+         }
+     }
+@@ -194,6 +209,8 @@
+         if (Texte.stop(texte)) {
+             actions.clear();
+             action = null;
++            projet = null;
++            planAnticipe = null;
+             if (tache != null) {
+                 vivre("Tu as arrêté « " + decrire(tache) + " » parce qu'il te l'a demandé.", 6);
+                 tache = null;
+@@ -242,7 +259,7 @@
+               "aucune" (on ne change rien, ta tâche en cours continue)
+               "bois", "pierre", "terre" : en ramasser "n" et les lui apporter
+               "nourriture" : en trouver et la lui donner
+-              "suivre" (marcher derrière lui), "venir" (le rejoindre une fois), "rester" (t'arrêter ici)
++              "suivre" (UNIQUEMENT si le joueur demande explicitement « suis-moi » / « viens avec moi »), "venir" (le rejoindre une fois), "rester" (t'arrêter ici)
+               "explorer" (partir devant), "montrer" (l'emmener voir "cible" : lac, arbre, fleur, coffre ou base)
+               "attaquer" (la créature "cible"), "donner" (lui remettre "cible" de ton sac, ou "tout")
+               "stop" (abandonner ta tâche en cours)
+@@ -251,7 +268,9 @@
+               aller (vers = nom de bloc ou "joueur", ou x,y,z), casser (x,y,z), poser (objet,x,y,z),
+               utiliser (objet,x,y,z), fabriquer (objet,n), cuire (objet,n), deposer ou prendre (objet,n,x,y,z),
+               ecrire (texte,x,y,z), geste (nom = saluer, rire, sauter ou accroupir), attendre (s), retenir (texte).
+-            Quand personne ne te demande rien, choisis une envie à toi et fais-la avec des gestes, sans toujours parler.
++            "projet" : nom court d'un projet à toi en plusieurs étapes (ex: "coin de fleurs", "explorer la colline", "préparer une surprise").
++            Fais tes affaires dans le coin et passe revoir le joueur au lieu de le suivre par défaut.
++            Quand personne ne te demande rien, poursuis ton projet ou inventes-en un nouveau sans toujours parler.
+             """;
+ 
+     private static final List<String> TACHES = List.of("aucune", "bois", "pierre", "terre", "nourriture", "suivre",
+@@ -298,6 +317,7 @@
+         props.add("tache", choix(TACHES));
+         props.add("n", type("integer"));
+         props.add("cible", type("string"));
++        props.add("projet", type("string"));
+         props.add("gestes", gestes);
+         return objet(props, "pensee", "dire", "tache");
+     }
+@@ -321,6 +341,7 @@
+         String demande = rappeler()
+                 + "\n=== MAINTENANT ===\n" + percevoir(j)
+                 + "\nTÂCHE EN COURS : " + (tache == null ? "aucune" : decrire(tache))
++                + "\nPROJET EN COURS : " + (projet == null ? "aucun" : projet.titre + " (" + (actions.size() + (action == null ? 0 : 1)) + " étape(s) restante(s))")
+                 + "\nDERNIERS GESTES : " + (resultats.isEmpty() ? "aucun" : String.join(" ; ", resultats))
+                 + "\nTON ENVIE DU MOMENT : " + (but.isEmpty() ? "à trouver" : but)
+                 + "\n" + raison;
+@@ -339,7 +360,7 @@
+         requete.whenComplete((reponse, erreur) -> serveur.execute(() -> {
+             if (jeton != generation) return;
+             enReflexion = false;
+-            prochainePensee = System.currentTimeMillis() + 15_000L + pnj.getRandom().nextInt(15_000);
++            prochainePensee = System.currentTimeMillis() + (aUnGeste() ? 4_000L : 2_000L);
+             double duree = (System.currentTimeMillis() - debut) / 1000.0;
+             if (!pnj.isAlive()) return;
+             String texte = "";
+@@ -390,6 +411,7 @@
+             if (repond) { // il lui parle : la nouvelle décision remplace les anciens gestes
+                 actions.clear();
+                 action = null;
++                planAnticipe = null;
+             }
+             if (actions.isEmpty() && action == null) {
+                 resultats.clear();
+@@ -397,7 +419,17 @@
+                 for (JsonElement e : o.getAsJsonArray("gestes")) {
+                     if (actions.size() < 4 && e.isJsonObject()) actions.add(e.getAsJsonObject());
+                 }
+-                if (!actions.isEmpty()) but = pensee;
++                if (!actions.isEmpty()) {
++                    but = pensee;
++                    String nomProjet = chaine(o, "projet");
++                    if (!nomProjet.isBlank()) {
++                        projet = new Projet(nomProjet, actions.size());
++                        projet.ancre = ici;
++                    }
++                }
++            } else if (!repond && o.has("gestes") && o.get("gestes").isJsonArray()) {
++                // Réflexion en avance : garde la suite prête sans interrompre le geste actuel.
++                planAnticipe = o;
+             }
+         }
+         sauver();
+@@ -439,8 +471,12 @@
+                 vivre("Tu as promis : " + decrire(tache) + ".", 7);
+             }
+             case "suivre" -> {
+-                pnj.abandonner();
+-                pnj.suivre(j.getUUID(), false);
++                if (repond && demandeExpliciteSuivre(dernierMessage)) {
++                    pnj.abandonner();
++                    pnj.suivre(j.getUUID(), false);
++                } else {
++                    NpcLlama.LOG.info("[suivi] suivre ignoré sans demande explicite : « {} »", dernierMessage);
++                }
+             }
+             case "venir" -> pnj.rejoindre(j);
+             case "rester" -> pnj.rester();
+@@ -452,6 +488,14 @@
+         }
+     }
+ 
++    private static boolean demandeExpliciteSuivre(String message) {
++        String m = message == null ? "" : message.toLowerCase(Locale.ROOT);
++        return m.contains("suis-moi") || m.contains("suis moi")
++                || m.contains("viens derrière") || m.contains("viens derriere")
++                || m.contains("viens avec moi") || m.contains("accompagne-moi")
++                || m.contains("marche avec moi");
++    }
++
+     private static Predicate<ItemStack> materiau(String type) {
+         return switch (type) {
+             case "bois" -> s -> s.is(ItemTags.LOGS);
+@@ -816,8 +860,14 @@
+             pnj.noterActivite(quoi);
+             action = null;
+             cibleResolue = null;
+-            if (actions.isEmpty()) { // gestes finis : elle repense bientôt à la suite
+-                prochainePensee = Math.min(prochainePensee, System.currentTimeMillis() + 5_000L);
++            if (actions.isEmpty()) { // gestes finis : enchaîne immédiatement sur le plan anticipé
++                if (planAnticipe != null && pnj.level().getNearestPlayer(pnj, 64.0) instanceof ServerPlayer j && j.server != null) {
++                    JsonObject pret = planAnticipe;
++                    planAnticipe = null;
++                    decider(j.server, j, pnj.blockPosition(), pret, false, false);
++                } else {
++                    prochainePensee = Math.min(prochainePensee, System.currentTimeMillis() + 1_500L);
++                }
+             }
+         }
+     }
+@@ -1204,6 +1254,8 @@
+         actions.clear();
+         posesParElle.clear();
+         action = null;
++        projet = null;
++        planAnticipe = null;
+         cibleResolue = null;
+         derniereCibleAller = null;
+         blocsRates.clear();
+
+--- a/npc-llama/src/main/java/npcllama/Actions.java
++++ b/npc-llama/src/main/java/npcllama/Actions.java
+@@ -149,7 +149,7 @@
+                 + "RÈGLE CRITIQUE : dès que ton champ reply promet une action (ex: « je vais couper du bois », « je mine de la pierre », « le voici », « j'explore »), "
+                 + "tu DOIS obligatoirement mettre la ou les actions correspondantes dans actions. Ne promets jamais un geste sans son entrée JSON !\n"
+                 + "Utilise DEPLACER mode \"suivre\" UNIQUEMENT si le joueur demande explicitement de le suivre (« suis-moi », « viens derrière moi ») ; "
+-                + "pour une phrase affectueuse (« rester ensemble », « à côté de toi »), laisse actions: [] ou fais un GESTE.\n"
++                + "pour une salutation (« yo », « salut ») ou une phrase affectueuse (« rester ensemble », « à côté de toi »), ne mets jamais suivre.\n"
+                 + "NE COMBINE JAMAIS COLLECTER ou CHERCHER_NOURRITURE avec DEPLACER mode \"rejoindre\" dans le même tableau actions (rejoindre annulerait aussitôt la collecte).\n"
+                 + "Quand le joueur dit « je te suis », « montre la voie », « ouvre la voie », « va devant » ou « explore », utilise OBLIGATOIREMENT DEPLACER mode \"explorer\" "
+                 + "(ne remplace jamais ça par GESTE sneak_approche/regarder_autour et ne dis jamais que le décor ne t'intéresse pas).\n"

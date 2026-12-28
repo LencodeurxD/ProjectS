@@ -149,7 +149,7 @@ public final class Actions {
                 + "RÈGLE CRITIQUE : dès que ton champ reply promet une action (ex: « je vais couper du bois », « je mine de la pierre », « le voici », « j'explore »), "
                 + "tu DOIS obligatoirement mettre la ou les actions correspondantes dans actions. Ne promets jamais un geste sans son entrée JSON !\n"
                 + "Utilise DEPLACER mode \"suivre\" UNIQUEMENT si le joueur demande explicitement de le suivre (« suis-moi », « viens derrière moi ») ; "
-                + "pour une phrase affectueuse (« rester ensemble », « à côté de toi »), laisse actions: [] ou fais un GESTE.\n"
+                + "pour une salutation (« yo », « salut ») ou une phrase affectueuse (« rester ensemble », « à côté de toi »), ne mets jamais suivre.\n"
                 + "NE COMBINE JAMAIS COLLECTER ou CHERCHER_NOURRITURE avec DEPLACER mode \"rejoindre\" dans le même tableau actions (rejoindre annulerait aussitôt la collecte).\n"
                 + "Quand le joueur dit « je te suis », « montre la voie », « ouvre la voie », « va devant » ou « explore », utilise OBLIGATOIREMENT DEPLACER mode \"explorer\" "
                 + "(ne remplace jamais ça par GESTE sneak_approche/regarder_autour et ne dis jamais que le décor ne t'intéresse pas).\n"
