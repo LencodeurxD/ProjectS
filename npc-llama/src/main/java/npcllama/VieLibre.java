@@ -23,7 +23,7 @@ import net.minecraft.world.phys.Vec3;
  * Si le joueur fait quelque chose de nouveau, elle change d'idée après un petit temps de réaction.
  */
 final class VieLibre extends Goal {
-    private enum Envie { RATTRAPER, DEVANCER, VOIR_TRAVAIL, ANIMAL, FLEUR, EAU, HAUTEUR, DANS_LE_DOS, CONTEMPLER }
+    private enum Envie { RATTRAPER, DEVANCER, VOIR_TRAVAIL, ANIMAL, FLEUR, EAU, HAUTEUR, DANS_LE_DOS, FLANER }
 
     private final NpcEntity pnj;
     private final Deque<Envie> dernieres = new ArrayDeque<>();
@@ -34,7 +34,7 @@ final class VieLibre extends Goal {
     private Animal animal;
     private int duree;              // ticks restants
     private int surPlace;           // ticks passés arrivée
-    private int pause;
+    private int prochainPas;        // prochain petit déplacement une fois sur place
     private int reaction = -1;      // ticks avant de changer d'idée
     private Envie prochaine;        // idée provoquée par le joueur
     private Vec3 joueurAvant = Vec3.ZERO;
@@ -51,13 +51,9 @@ final class VieLibre extends Goal {
 
     @Override
     public boolean canUse() {
-        Player p = pnj.level().getNearestPlayer(pnj, 48.0);
+        Player p = pnj.level().getNearestPlayer(pnj, -1.0);
         if (!(p instanceof ServerPlayer sp) || sp.isSpectator() || !pnj.libreDeVivre(sp)) return false;
         suivreJoueur(sp);
-        if (pause > 0) {
-            pause--;
-            return false;
-        }
         joueur = sp;
         return choisir(prochaine);
     }
@@ -81,9 +77,7 @@ final class VieLibre extends Goal {
         reaction = -1;
         pnj.setPose(Pose.STANDING);
         pnj.setSprinting(false);
-        pnj.getNavigation().stop();
-        // court souffle entre deux envies, jamais la même durée
-        pause = 3 + pnj.getRandom().nextInt(12);
+        // Pas d'arrêt de la marche ici : l'envie ou l'ordre suivant prend le relais en mouvement
     }
 
     /** Observe ce que fait le joueur : sa direction de marche et s'il travaille. */
@@ -105,9 +99,7 @@ final class VieLibre extends Goal {
         boolean travaille = joueur.swinging;
         if (reaction < 0) {
             Envie nouvelle = null;
-            if (pnj.distanceToSqr(joueur) > 18 * 18 && envie != Envie.RATTRAPER) {
-                nouvelle = Envie.RATTRAPER;
-            } else if (travaille && !joueurTravaillait && envie != Envie.VOIR_TRAVAIL
+            if (travaille && !joueurTravaillait && envie != Envie.VOIR_TRAVAIL
                     && pnj.distanceToSqr(joueur) < 12 * 12 && pnj.getRandom().nextFloat() < 0.35F) {
                 nouvelle = Envie.VOIR_TRAVAIL;
             }
@@ -117,7 +109,6 @@ final class VieLibre extends Goal {
             }
         } else if (reaction-- == 0) {
             duree = 0;
-            pause = 0;
         }
         joueurTravaillait = travaille;
     }
@@ -128,7 +119,6 @@ final class VieLibre extends Goal {
         prochaine = null;
         double d = Math.sqrt(pnj.distanceToSqr(joueur));
         if (imposee != null && preparer(imposee)) return true;
-        if (d > 16 && preparer(Envie.RATTRAPER)) return true;
 
         List<Envie> choix = new ArrayList<>();
         List<Double> poids = new ArrayList<>();
@@ -150,7 +140,6 @@ final class VieLibre extends Goal {
             choix.remove(i);
             poids.remove(i);
         }
-        pause = 10;
         return false;
     }
 
@@ -168,7 +157,7 @@ final class VieLibre extends Goal {
             case EAU -> marche ? 0 : (curieuse ? 1.5 : 0.8);
             case HAUTEUR -> marche ? 0 : (curieuse ? 1.5 : 0.8);
             case DANS_LE_DOS -> !marche && d > 3 && d < 12 ? (amoureuse ? 2 : 0.7) : 0;
-            case CONTEMPLER -> !marche && d < 8 ? (amoureuse ? 1.5 : 0.6) : 0;
+            case FLANER -> marche ? 0.5 : 2;
         };
     }
 
@@ -244,21 +233,22 @@ final class VieLibre extends Goal {
                 vitesse = 0.55;
                 quoi = "s'approche sans bruit dans le dos du joueur";
             }
-            case CONTEMPLER -> quoi = "observe le joueur en silence";
+            case FLANER -> {
+                cible = pointDeBalade(d());
+                quoi = "se promène et regarde les environs";
+            }
             default -> {
                 return false;
             }
         }
-        if (e != Envie.CONTEMPLER) {
-            if (cible == null || !pnj.marcherVers(cible, vitesse, arret)) return false;
-        }
+        if (cible == null || !pnj.marcherVers(cible, vitesse, arret)) return false;
         envie = e;
         lieu = cible;
         regard = vue;
         animal = bete;
         surPlace = 0;
         reaction = -1;
-        duree = e == Envie.CONTEMPLER ? 30 + pnj.getRandom().nextInt(50) : 300;
+        duree = 300;
         pnj.noterActivite(quoi);
         if (e == Envie.DANS_LE_DOS) pnj.setPose(Pose.CROUCHING);
         return true;
@@ -270,6 +260,32 @@ final class VieLibre extends Goal {
         return p;
     }
 
+    private double d() {
+        return Math.sqrt(pnj.distanceToSqr(joueur));
+    }
+
+    /** Un point plutôt devant elle, pour éviter les demi-tours secs. */
+    private BlockPos pointDeBalade(double distanceJoueur) {
+        for (int i = 0; i < 12; i++) {
+            double ecart = i < 6 ? 1.2 : 3.14; // d'abord devant, puis n'importe où
+            double angle = Math.toRadians(pnj.getYRot() + 90.0F) + (pnj.getRandom().nextDouble() * 2 - 1) * ecart;
+            int pas = 5 + pnj.getRandom().nextInt(8);
+            BlockPos p = sol(pnj.blockPosition().offset(
+                    (int) Math.round(Math.cos(angle) * pas), 0, (int) Math.round(Math.sin(angle) * pas)));
+            if (p != null && (distanceJoueur > 18 || p.distSqr(joueur.blockPosition()) < 18 * 18)) return p;
+        }
+        return null;
+    }
+
+    /** Sur place, un vrai joueur ne reste pas en statue : il se replace d'un bloc ou deux. */
+    private void petitPas() {
+        if (surPlace < prochainPas) return;
+        prochainPas = surPlace + 18 + pnj.getRandom().nextInt(22);
+        BlockPos p = sol(pnj.blockPosition().offset(
+                pnj.getRandom().nextInt(5) - 2, 0, pnj.getRandom().nextInt(5) - 2));
+        if (p != null) pnj.marcherVers(p, 0.7, 0);
+    }
+
     // ---------- Action ----------
 
     @Override
@@ -278,7 +294,7 @@ final class VieLibre extends Goal {
         suivreJoueur(joueur);
         reagir();
         if (duree <= 0) return;
-        boolean arrivee = envie == Envie.CONTEMPLER || pnj.getNavigation().isDone();
+        boolean arrivee = pnj.getNavigation().isDone();
 
         if (!arrivee) {
             if (envie == Envie.RATTRAPER) {
@@ -297,17 +313,20 @@ final class VieLibre extends Goal {
 
         if (surPlace++ == 0) {
             pnj.setSprinting(false);
-            if (envie != Envie.CONTEMPLER) {
-                duree = switch (envie) {
-                    case RATTRAPER -> 10 + pnj.getRandom().nextInt(25);
-                    case DEVANCER -> 120;
-                    case VOIR_TRAVAIL -> 40 + pnj.getRandom().nextInt(60);
-                    case DANS_LE_DOS -> 40 + pnj.getRandom().nextInt(40);
-                    case FLEUR -> 30;
-                    default -> 50 + pnj.getRandom().nextInt(70);
-                };
-            }
+            prochainPas = 12 + pnj.getRandom().nextInt(16);
+            duree = switch (envie) {
+                case RATTRAPER -> 5 + pnj.getRandom().nextInt(12);
+                case DEVANCER -> 40 + pnj.getRandom().nextInt(30);
+                case VOIR_TRAVAIL -> 40 + pnj.getRandom().nextInt(50);
+                case DANS_LE_DOS -> 20 + pnj.getRandom().nextInt(20);
+                case FLEUR -> 22;
+                case FLANER -> 1 + pnj.getRandom().nextInt(10);
+                default -> 25 + pnj.getRandom().nextInt(35);
+            };
             if (envie == Envie.DANS_LE_DOS) pnj.setPose(Pose.STANDING);
+        }
+        if (envie == Envie.DEVANCER || envie == Envie.VOIR_TRAVAIL || envie == Envie.EAU || envie == Envie.HAUTEUR) {
+            petitPas();
         }
 
         if (animal != null) {

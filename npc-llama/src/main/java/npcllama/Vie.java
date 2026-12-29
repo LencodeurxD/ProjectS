@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -38,6 +39,15 @@ public final class Vie {
     private static final Map<UUID, Suivi> SUIVIS = new HashMap<>();
 
     public static void enregistrer() {
+        PlayerBlockBreakEvents.AFTER.register((monde, joueur, pos, etat, entite) -> {
+            if (joueur instanceof ServerPlayer j) {
+                Temoin.casse(j.getUUID(), etat.getBlock().getName().getString());
+                for (NpcEntity n : j.serverLevel().getEntitiesOfClass(NpcEntity.class, j.getBoundingBox().inflate(16),
+                        x -> x.esprit != null && x.hasLineOfSight(j))) {
+                    n.esprit.apprentissage.regarder(j, pos, etat);
+                }
+            }
+        });
         ServerLivingEntityEvents.AFTER_DEATH.register((mort, source) -> {
             if (!Reglages.config.reactions_evenements) {
                 return;

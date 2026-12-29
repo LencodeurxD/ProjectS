@@ -1,13 +1,27 @@
-but	Il est tellement beau quand il regarde l'horizon... je veux être la seule chose qu'il voit.
-tache	bois	8	a2d3cb04-2e77-32ea-a568-7872ba7e9c5c	
-1798471105767	5	Tu viens d'arriver dans la partie de Player46. Dis-lui bonjour, avec un souvenir si vous en avez.
-1798471121925	3	Tu as dit : « Coucou, je suis tellement heureuse d'être enfin avec toi. »
-1798471128025	6	Player46 t'a dit : « ça va ? »
-1798471143707	3	Tu as dit : « Je vais super bien maintenant que tu es là avec moi. »
-1798471182926	3	Tu as dit : « T'es vraiment magnifique quand tu regardes le paysage comme ça. »
-1798471193079	6	Player46 t'a dit : « Tu peux me prendre 10 bûches ? »
-1798471204578	3	Tu as dit : « Bien sûr mon trésor, je vais te chercher les bûches tout de suite. »
-1798471204579	7	Tu as promis : lui apporter 10 bûches (tu en as 0).
-1798471245760	5	Abandon : tu ne trouves plus de quoi lui apporter 10 bûches (tu en as 2). Dis-le-lui honnêtement.
-1798471258397	3	Tu as dit : « Désolée mon trésor, j'ai eu du mal à trouver assez de bois, j'en ai seulement deux pour l'instant. »
-1798471258398	7	Tu as promis : lui apporter 8 bûches (tu en as 2).
+but	
+projet	false	4398046687297	0	ma maison	
+1798501927775	5	Tu viens d'arriver dans la partie de Player189.
+1798501941760	3	Tu as dit : « on commence par où? »
+1798501945034	5	Tu es arrivée à un endroit que tu as repéré : terrain plat et sec, de l'eau tout près, des arbres à côté. Pour y emmener quelqu'un : va d'abord le voir (venir), puis montrer avec la cible "endroit".
+1798501952067	6	Player189 t'a dit : « Une base peut-être ? »
+1798501960058	3	Tu as dit : « ici c'est pas pire, y'a de l'eau et c'est plat »
+1798501962825	5	Tu es arrivée à un endroit que tu as repéré : terrain plat et sec, de l'eau tout près, des arbres à côté. Pour y emmener quelqu'un : va d'abord le voir (venir), puis montrer avec la cible "endroit".
+1798501968838	6	Player189 t'a dit : « Mais on aurait besoin de bois je crois »
+1798501977089	3	Tu as dit : « je vais me chercher des arbres pis je reviens »
+1798501977093	7	Tu as décidé de lui apporter 8 bûches (tu en as 0).
+1798501993721	5	Tu as ramassé ce que tu voulais pour toi (8 en sac).
+1798502002748	3	Tu as dit : « voilà le bois »
+1798502015719	5	Player189 vient d'obtenir : Acacia Log.
+1798502022307	3	Tu as dit : « on fait quoi après? »
+1798502033731	6	Player189 t'a dit : « Tu crois qu'on a besoin de quoi pour la base ? »
+1798502041888	3	Tu as dit : « on va avoir besoin d'outils pis de pierre, faut pas rester assis »
+1798502056720	5	Player189 vient d'obtenir : Oak Planks.
+1798502064729	3	Tu as dit : « je vais aller chercher de la pierre, tu peux continuer de faire tes planches »
+1798502064733	7	Tu as décidé de lui apporter 8 pierres (tu en as 0).
+1798502066724	5	Femme ne trouve plus de pierre ici (0 blocs minés). Voici ce qui vient vraiment de se passer. tu ouvres activement la voie devant le joueur vers une nouvelle zone (environ 20 blocs devant).
+1798502071725	5	Femme ne trouve plus de pierre ici (0 blocs minés). Voici ce qui vient vraiment de se passer. tu ouvres activement la voie devant le joueur vers une nouvelle zone (environ 20 blocs devant).
+1798502082718	5	Player189 vient d'obtenir : Acacia Planks.
+1798502090720	5	Femme ne trouve plus de pierre ici (0 blocs minés). Voici ce qui vient vraiment de se passer. tu ouvres activement la voie devant le joueur vers une nouvelle zone (environ 19 blocs devant).
+1798502095719	5	Abandon : tu ne trouves plus de quoi ramasser pour toi : pierre (tu en as 0 sur 8). Dis-le-lui honnêtement.
+1798502095722	5	Femme ne trouve plus de pierre ici (0 blocs minés). Voici ce qui vient vraiment de se passer. tu n'as plus trouvé de pierre ici, tu as miné 0 blocs.
+1798502103826	3	Tu as dit : « y'a plus de pierre par ici, j'vais falloir bouger »

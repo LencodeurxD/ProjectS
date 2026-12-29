@@ -75,10 +75,15 @@ public final class Llama {
                 .thenApply(contenu -> contenu == null ? "" : contenu.trim());
     }
 
-    /** Pensée de fond : annuler le résultat coupe la connexion, et le modèle s'arrête. */
-    static CompletableFuture<HttpResponse<String>> penser(Reglages.Config c, List<Message> messages, int jetons,
-            int slot, JsonObject schema) {
-        JsonObject corps = construireCorps(c, messages, jetons, 0.8, slot, false);
+    /**
+     * Pensée reçue mot à mot : "progression" reçoit le texte accumulé, le résultat le texte complet.
+     * Annuler le résultat coupe la connexion, et le modèle s'arrête.
+     */
+    static CompletableFuture<String> penserEnDirect(Reglages.Config c, List<Message> messages, int jetons,
+            int slot, JsonObject schema, java.util.function.Consumer<String> progression) {
+        JsonObject corps = construireCorps(c, messages, jetons, 1.0, slot, false);
+        corps.addProperty("top_p", 0.95);
+        corps.addProperty("stream", true);
         if (schema != null) {
             JsonObject jsonSchema = new JsonObject();
             jsonSchema.addProperty("name", "decision");
@@ -96,7 +101,48 @@ public final class Llama {
         if (c.cle_api != null && !c.cle_api.isBlank()) {
             requete.header("Authorization", "Bearer " + c.cle_api);
         }
-        return HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        CompletableFuture<String> resultat = new CompletableFuture<>();
+        StringBuilder texte = new StringBuilder();
+        var abonnement = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Flow.Subscription>();
+        var lecteur = new java.util.concurrent.Flow.Subscriber<String>() {
+            @Override public void onSubscribe(java.util.concurrent.Flow.Subscription s) {
+                abonnement.set(s);
+                if (resultat.isDone()) s.cancel();
+                else s.request(Long.MAX_VALUE);
+            }
+
+            @Override public void onNext(String ligne) {
+                if (resultat.isDone() || !ligne.startsWith("data:")) return;
+                String donnees = ligne.substring(5).trim();
+                if (donnees.equals("[DONE]")) return;
+                try {
+                    var morceau = JsonParser.parseString(donnees).getAsJsonObject().getAsJsonArray("choices")
+                            .get(0).getAsJsonObject().getAsJsonObject("delta").get("content");
+                    if (morceau == null || morceau.isJsonNull()) return;
+                    texte.append(morceau.getAsString());
+                    progression.accept(texte.toString());
+                } catch (RuntimeException ignore) {
+                    // ligne sans texte (début ou fin de réponse)
+                }
+            }
+
+            @Override public void onError(Throwable e) { resultat.completeExceptionally(e); }
+
+            @Override public void onComplete() { }
+        };
+        var envoi = HTTP.sendAsync(requete.build(), HttpResponse.BodyHandlers.fromLineSubscriber(lecteur));
+        envoi.whenComplete((r, e) -> {
+            if (e != null) resultat.completeExceptionally(e);
+            else if (r.statusCode() != 200) resultat.completeExceptionally(new IllegalStateException("HTTP " + r.statusCode()));
+            else resultat.complete(texte.toString());
+        });
+        resultat.orTimeout(120, java.util.concurrent.TimeUnit.SECONDS).whenComplete((r, e) -> {
+            if (e == null) return;
+            var s = abonnement.get();
+            if (s != null) s.cancel();
+            envoi.cancel(true);
+        });
+        return resultat;
     }
 
     static String contenu(HttpResponse<String> r) {
